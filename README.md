@@ -1,2 +1,66 @@
 # tartrunner
-Ephemeral Tart macOS VMs as just-in-time GitHub Actions runners
+
+Ephemeral [Tart](https://tart.run) macOS VMs as just-in-time GitHub Actions
+runners, so macOS CI jobs do not depend on a starved `macos-latest` pool
+(go-fleettools/fleettools#363).
+
+Each runner lives for exactly one job:
+
+```
+tart clone <baked image> ghr-job-<id>   ->  tart run --no-graphics
+  -> POST /orgs/<org>/actions/runners/generate-jitconfig   (label go-macos-tart)
+  -> JIT config piped to the guest on stdin (tart exec -i), run.sh --jitconfig
+  -> one job -> VM stopped and deleted, runner removed -> a fresh one replaces it
+```
+
+* At most 2 slots (Apple's licence: two macOS VMs at once per host); default 1.
+* Only VMs named `ghr-job-*` (and images `ghr-image-*`) are ever touched. At
+  start-up, orphan `ghr-job-*` VMs and runners left by a crash are removed.
+* The token is read from a mode-600 file (`~/.github-token`), never from the
+  environment, an argument or a URL. The JIT config never appears in an
+  argument or on a shared directory: it goes in over `tart exec -i` stdin.
+* Runs as a user LaunchAgent, no root. Outbound network only (default NAT).
+
+## Commands
+
+```
+tartrunner bake            # build the image: cirruslabs tahoe base + Go pinned by SHA-256 from go.dev
+tartrunner group --repos appbundle,notchd \
+    --workflow go-macos/tartrunner/.github/workflows/darwin.yml@refs/tags/v0.1.0
+tartrunner install-agent   # LaunchAgent that runs `tartrunner run`
+tartrunner run             # the pool, in the foreground
+tartrunner clean           # remove orphan ghr-job-* VMs and runners
+```
+
+`bake` is the committed recipe: the base image ships the actions/runner and the
+Tart guest agent; the recipe adds `/usr/local/go` (archive verified against the
+checksum go.dev publishes), a runner `.path` and `GOTOOLCHAIN=local`.
+
+## Security model (fleettools#493, option c)
+
+The go-macos repositories are public, so a self-hosted runner is reachable by
+pull requests. The defences, all applied by `tartrunner group`:
+
+1. Self-hosted jobs live in ONE reusable workflow,
+   [`darwin.yml`](.github/workflows/darwin.yml), in this repository, called at a
+   pinned tag. It takes no secret and no `pull_request_target`.
+2. The runner group `macos-tart` is `restricted_to_workflows` with that file at
+   that tag selected, and visibility `selected` (only the named repositories).
+3. The organisation fork-PR approval policy is `all_external_contributors`.
+4. Every job runs in a throw-away VM, destroyed afterwards.
+
+Audit with `runnerguard go-macos` (clean = exit 0).
+
+## Using it
+
+```yaml
+jobs:
+  darwin:
+    uses: go-macos/tartrunner/.github/workflows/darwin.yml@v0.1.0
+    with:
+      go-version: '1.27.3'   # must equal the Go baked in the image
+```
+
+## Licence
+
+BSD-3-Clause.
