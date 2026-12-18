@@ -188,6 +188,27 @@ func TestRunOneHappyPath(t *testing.T) {
 	}
 }
 
+// The gateway is blocked, so the guest needs public DNS before the runner
+// registers; a failure must stop the VM before any runner exists.
+func TestRunOneSetsGuestDNSBeforeRegistering(t *testing.T) {
+	ft, g := &fakeTart{}, &fakeGH{}
+	if _, err := testPool(ft, g).RunOne(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	dns := slices.Index(ft.calls, "exec ghr-job-abc /usr/bin/sudo -n /usr/sbin/networksetup -setdnsservers Ethernet 1.1.1.1 9.9.9.9")
+	job := slices.IndexFunc(ft.calls, func(c string) bool { return strings.HasPrefix(c, "exec ghr-job-abc /bin/sh") })
+	if dns < 0 || job < 0 || dns > job {
+		t.Fatal(dns, job, ft.calls)
+	}
+	ft, g = &fakeTart{execErr: map[string]error{"/usr/bin/sudo": errors.New("no sudo")}}, &fakeGH{}
+	if _, err := testPool(ft, g).RunOne(context.Background()); err == nil || !strings.Contains(err.Error(), "set guest DNS") {
+		t.Fatal(err)
+	}
+	if ft.has("exec ghr-job-abc /bin/sh") || len(g.deleted) != 0 || !ft.has("delete ghr-job-abc") {
+		t.Fatal("a VM without public DNS must not run a job", ft.calls, g.deleted)
+	}
+}
+
 func TestRunOneFailuresStillDestroy(t *testing.T) {
 	ft, g := &fakeTart{cloneErr: errors.New("boom")}, &fakeGH{}
 	if _, err := testPool(ft, g).RunOne(context.Background()); err == nil {
