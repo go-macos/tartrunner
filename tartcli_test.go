@@ -34,9 +34,16 @@ func TestMain(m *testing.M) {
 // reaches the LAN, the host and sibling VMs.
 func TestStartAlwaysUsesSoftnet(t *testing.T) {
 	args := startArgs("ghr-job-1")
-	want := []string{"run", "ghr-job-1", "--no-graphics", "--net-softnet"}
+	want := []string{"run", "ghr-job-1", "--no-graphics", "--net-softnet",
+		"--net-softnet-block=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10"}
 	if strings.Join(args, " ") != strings.Join(want, " ") {
 		t.Fatalf("%v", args)
+	}
+	if err := requireSoftnet([]string{"run", "vm", "--net-softnet"}); err == nil || !strings.Contains(err.Error(), "--net-softnet-block") {
+		t.Fatal("a command line without the private block must be refused:", err)
+	}
+	if got := strings.Join(dnsArgv(), " "); got != "/usr/bin/sudo -n /usr/sbin/networksetup -setdnsservers Ethernet 1.1.1.1 9.9.9.9" {
+		t.Fatal(got)
 	}
 	if requireSoftnet(args) != nil {
 		t.Fatal("softnet args refused")

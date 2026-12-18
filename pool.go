@@ -200,6 +200,10 @@ func (p *Pool) RunOne(ctx context.Context) (name string, err error) {
 	if err = p.waitReady(ctx, name, exited); err != nil {
 		return name, err
 	}
+	// The gateway (also the default resolver) is blocked: use public DNS.
+	if _, err = p.Tart.Exec(ctx, name, nil, dnsArgv()...); err != nil {
+		return name, fmt.Errorf("set guest DNS: %w", err)
+	}
 	gid, err := p.GH.GroupID(ctx, p.Cfg.Org, p.Cfg.Group)
 	if err != nil {
 		return name, err

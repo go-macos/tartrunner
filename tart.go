@@ -74,20 +74,42 @@ func (t CLI) Clone(ctx context.Context, src, name string) error {
 	return err
 }
 
+// PrivateBlock is the --net-softnet-block value of every job VM. Measured on
+// this host: with --net-softnet alone the guest reaches its vmnet gateway, i.e.
+// the Mac itself (ssh 22 and SMB 445 answered); it does not reach the LAN or a
+// sibling VM. Blocking the private ranges closes the gateway too, and public
+// addresses stay reachable. The gateway was also the guest's DNS server, so the
+// guest is given public resolvers (GuestDNS) before the job starts.
+const PrivateBlock = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10"
+
+// GuestDNS are the resolvers installed in the guest (the gateway is blocked).
+var GuestDNS = []string{"1.1.1.1", "9.9.9.9"}
+
 // startArgs is the `tart run` command line of a job VM. --net-softnet is not
 // optional: Softnet is a userspace packet filter that keeps the guest from
-// reaching the LAN, other VMs (ARP/MAC spoofing included), and any private
-// range. Tart runs the root-owned set-user-ID copy of softnet (softnet.go).
+// reaching the LAN and other VMs (ARP/MAC spoofing included); with
+// --net-softnet-block it also keeps the guest off the host's gateway address
+// and every private range. Tart runs the root-owned set-user-ID copy of
+// softnet (softnet.go).
 func startArgs(name string) []string {
-	return []string{"run", name, "--no-graphics", "--net-softnet"}
+	return []string{"run", name, "--no-graphics", "--net-softnet", "--net-softnet-block=" + PrivateBlock}
 }
 
-// requireSoftnet refuses a `tart run` command line without --net-softnet.
+// requireSoftnet refuses a `tart run` command line without --net-softnet and
+// the private-range block.
 func requireSoftnet(args []string) error {
 	if !slices.Contains(args, "--net-softnet") {
 		return errors.New("refusing to start a VM without --net-softnet")
 	}
+	if !slices.Contains(args, "--net-softnet-block="+PrivateBlock) {
+		return errors.New("refusing to start a VM without --net-softnet-block=" + PrivateBlock)
+	}
 	return nil
+}
+
+// dnsArgv is the guest command that points the guest at GuestDNS.
+func dnsArgv() []string {
+	return append([]string{"/usr/bin/sudo", "-n", "/usr/sbin/networksetup", "-setdnsservers", "Ethernet"}, GuestDNS...)
 }
 
 func (t CLI) checkSoftnet() error {

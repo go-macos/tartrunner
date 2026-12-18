@@ -36,7 +36,11 @@ sudo install -m 4750 -o root -g admin /opt/homebrew/bin/softnet /usr/local/libex
 tartrunner doctor
 ```
 
-`tartrunner doctor` (and every `tart run`, internally) refuses unless the copy is a regular file owned by root with the set-user-ID bit, not group/world-writable, and every parent directory from `/` is a real directory owned by root and not group/world-writable. After `brew upgrade softnet` the copy stays stale: `doctor` reports the version mismatch, and the two `install` commands refresh it. Softnet's documented default still lets the guest reach the vmnet gateway (the host's bridge address); whether that holds on this setup is measured at deployment, and `--net-softnet-block` is the hardening if it does. Still treat every allowed repository as trusted code.
+`tartrunner doctor` (and every `tart run`, internally) refuses unless the copy is a regular file owned by root with the set-user-ID bit, not group/world-writable, and every parent directory from `/` is a real directory owned by root and not group/world-writable. After `brew upgrade softnet` the copy stays stale: `doctor` reports the version mismatch, and the two `install` commands refresh it.
+
+Measured on the deployment host (Tart with Softnet 0.26.0): with `--net-softnet` alone the guest reaches github.com but not the Mac's LAN address, the LAN router or a sibling VM, and it DOES reach its vmnet gateway, which is the Mac itself (ssh on 22 and SMB on 445 answered, and the gateway is the guest's DNS server). So every job VM is also started with `--net-softnet-block=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10`, and tartrunner refuses to start one without it. With the block, the gateway no longer answers ping, 22 or 445 and public addresses stay reachable; because DNS went through the gateway, tartrunner points the guest at public resolvers (`1.1.1.1`, `9.9.9.9`, via the guest's passwordless `sudo networksetup`) before registering the runner, and abandons the VM if that fails.
+
+Residual risk of the SUID copy: any process running as a member of the `admin` group on the Mac, a CI job that escaped its VM included, can execute it and so run softnet as root with arguments of its choosing (Tart's own design: it requires a root-owned set-user-ID softnet). No file write or code execution was found in softnet's argument handling, but a root process that parses attacker-chosen input is there. Still treat every allowed repository as trusted code.
 
 ## Commands
 
