@@ -35,7 +35,7 @@ func TestMain(m *testing.M) {
 func TestStartAlwaysUsesSoftnet(t *testing.T) {
 	args := startArgs("ghr-job-1")
 	want := []string{"run", "ghr-job-1", "--no-graphics", "--net-softnet",
-		"--net-softnet-block=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10"}
+		"--net-softnet-block=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10,224.0.0.0/4"}
 	if strings.Join(args, " ") != strings.Join(want, " ") {
 		t.Fatalf("%v", args)
 	}

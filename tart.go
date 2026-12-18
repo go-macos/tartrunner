@@ -80,7 +80,7 @@ func (t CLI) Clone(ctx context.Context, src, name string) error {
 // sibling VM. Blocking the private ranges closes the gateway too, and public
 // addresses stay reachable. The gateway was also the guest's DNS server, so the
 // guest is given public resolvers (GuestDNS) before the job starts.
-const PrivateBlock = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10"
+const PrivateBlock = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10,224.0.0.0/4"
 
 // GuestDNS are the resolvers installed in the guest (the gateway is blocked).
 var GuestDNS = []string{"1.1.1.1", "9.9.9.9"}
