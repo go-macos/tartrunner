@@ -42,6 +42,10 @@ Measured on the deployment host (Tart with Softnet 0.26.0): with `--net-softnet`
 
 Residual risk of the SUID copy: any process running as a member of the `admin` group on the Mac, a CI job that escaped its VM included, can execute it and so run softnet as root with arguments of its choosing (Tart's own design: it requires a root-owned set-user-ID softnet). No file write or code execution was found in softnet's argument handling, but a root process that parses attacker-chosen input is there. Still treat every allowed repository as trusted code.
 
+VPN egress: the job VM reaches the internet through the Mac's own connection, so when the Mac is on a VPN the guest's public traffic follows whatever routes the Mac has for it. The `--net-softnet-block` list drops every private range (including `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`) before the packet reaches the Mac, so a corporate network reachable only through the VPN on those ranges is not exposed to a job. A VPN that routes public addresses (a split-tunnel exception, an internal service on a public IP) is not covered by the block list, and this has not been measured with a VPN up: keep the Mac off such a VPN while the agent runs, or add the ranges to the block list.
+
+Runner PATH: the runner hands every job the PATH written to the runner's `.path` at bake time, `/usr/local/go/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` (the `runnerPath` constant in `bake.go`; a test fails if this README and the constant differ). Go is first, so it is the baked one; `GOTOOLCHAIN=local` and `GOFLAGS=-buildvcs=false` come from the runner's `.env`. The job's PATH is the guest's, never the host's: the softnet directory that tartrunner prepends applies only to the host-side `tart run` process.
+
 ## Commands
 
 ```
