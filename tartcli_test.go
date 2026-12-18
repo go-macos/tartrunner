@@ -37,6 +37,15 @@ func TestStartAlwaysUsesSoftnet(t *testing.T) {
 	if strings.Join(args, " ") != strings.Join(want, " ") {
 		t.Fatalf("%v", args)
 	}
+	if requireSoftnet(args) != nil {
+		t.Fatal("softnet args refused")
+	}
+	if err := requireSoftnet([]string{"run", "vm", "--no-graphics"}); err == nil {
+		t.Fatal("a command line without softnet must be refused")
+	}
+	if requireSoftnet([]string{"--net-softnet-block=10.0.0.0/8"}) == nil {
+		t.Fatal("only the exact flag counts")
+	}
 }
 
 func TestTartCLIArguments(t *testing.T) {

@@ -76,10 +76,18 @@ func startArgs(name string) []string {
 	return []string{"run", name, "--no-graphics", "--net-softnet"}
 }
 
+// requireSoftnet refuses a `tart run` command line without --net-softnet.
+func requireSoftnet(args []string) error {
+	if !slices.Contains(args, "--net-softnet") {
+		return errors.New("refusing to start a VM without --net-softnet")
+	}
+	return nil
+}
+
 func (t CLI) Start(ctx context.Context, name string) (func() error, error) {
 	args := startArgs(name)
-	if !slices.Contains(args, "--net-softnet") {
-		return nil, errors.New("refusing to start a VM without --net-softnet")
+	if err := requireSoftnet(args); err != nil {
+		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, t.bin(), args...)
 	cmd.WaitDelay = 30 * time.Second

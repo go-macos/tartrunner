@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -309,10 +310,11 @@ func TestAcquireLockIsExclusive(t *testing.T) {
 		t.Fatal("released lock must be free:", err)
 	}
 	rel2()
-	if _, err := AcquireLock(filepath.Join(path, "x", "y")); err == nil {
-		t.Fatal("an unusable path must fail")
+	var pe *fs.PathError
+	if _, err := AcquireLock(filepath.Join(path, "x", "y")); !errors.As(err, &pe) || pe.Op != "mkdir" {
+		t.Fatal("an unusable directory must fail at mkdir:", err)
 	}
-	if _, err := AcquireLock(filepath.Dir(path)); err == nil || strings.Contains(err.Error(), "another tartrunner") {
+	if _, err := AcquireLock(filepath.Dir(path)); !errors.As(err, &pe) || pe.Op != "open" {
 		t.Fatal("a directory cannot be a lock file:", err)
 	}
 }

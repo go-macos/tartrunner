@@ -246,8 +246,10 @@ func (p *Pool) watch(ctx context.Context, cancel func(), name string, why chan<-
 	var busySince time.Time
 	for {
 		p.Sleep(ctx, watchPoll)
-		if ctx.Err() != nil {
+		select {
+		case <-ctx.Done():
 			return
+		default:
 		}
 		if rs, err := p.GH.ListRunners(ctx, p.Cfg.Org); err == nil && busySince.IsZero() {
 			for _, r := range rs {
