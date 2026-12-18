@@ -152,7 +152,14 @@ func testPool(t *fakeTart, g *fakeGH) *Pool {
 		Cfg: Config{Org: "o", Group: "g", Image: "ghr-image-x", Slots: 1, Labels: DefaultLabels,
 			BootWait: time.Second, JobTimeout: time.Minute, IdleMax: time.Hour, Backoff: time.Millisecond, MaxBackoff: 2 * time.Millisecond},
 		Tart: t, GH: g, NewID: func() string { return "abc" },
-		Sleep: func(context.Context, time.Duration) {},
+		// Short but real, and ending with the context: an instant Sleep let the
+		// watcher reach IdleMax before a failing exec returned (-count=3 flake).
+		Sleep: func(ctx context.Context, _ time.Duration) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Millisecond):
+			}
+		},
 		// A watcher that fails to stop reaches IdleMax in a bounded number of
 		// readings instead of spinning on the real clock.
 		Now: steppedClock(time.Minute),
@@ -689,6 +696,8 @@ func TestMainExit(t *testing.T) {
 	code := -1
 	osExit = func(c int) { code = c }
 	defer func() { osExit = os.Exit }()
+	saved := os.Args // restored: TestTartCLIArguments re-executes os.Args[0]
+	defer func() { os.Args = saved }()
 	os.Args = []string{"tartrunner", "bogus"}
 	main()
 	if code != 1 {

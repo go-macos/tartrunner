@@ -27,7 +27,11 @@ type deps struct {
 	exe    func() (string, error) // os.Executable
 	cache  func() (string, error) // os.UserCacheDir
 	lock   func() (release func(), err error)
+	doctor func(ctx context.Context) DoctorReport
 }
+
+// BrewSoftnet is where Homebrew links softnet; only its version is read.
+const BrewSoftnet = "/opt/homebrew/bin/softnet"
 
 func defaultDeps() deps {
 	return deps{
@@ -52,6 +56,9 @@ func defaultDeps() deps {
 				return nil, err
 			}
 			return AcquireLock(filepath.Join(c, "tartrunner", "host.lock"))
+		},
+		doctor: func(ctx context.Context) DoctorReport {
+			return Doctor(ctx, lstat, softnetVersion, BrewSoftnet)
 		},
 	}
 }
@@ -217,7 +224,20 @@ func rootCmd(d deps) *cobra.Command {
 	install.Flags().StringVar(&cfg.Image, "image", "ghr-image-tahoe-go1.27.3", "baked image")
 	install.Flags().IntVar(&cfg.Slots, "slots", 1, "idle runners (1..2)")
 
-	root.AddCommand(run, clean, bake, group, install)
+	doctor := &cobra.Command{
+		Use:   "doctor",
+		Short: "Check the root-owned softnet that job VMs need; fails if VMs must not start",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			r := d.doctor(cmd.Context())
+			for _, l := range r.Lines {
+				fmt.Fprintln(cmd.OutOrStdout(), l)
+			}
+			return r.Err
+		},
+	}
+
+	root.AddCommand(run, clean, bake, group, install, doctor)
 	return root
 }
 

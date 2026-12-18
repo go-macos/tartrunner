@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -54,7 +55,7 @@ func TestStartAlwaysUsesSoftnet(t *testing.T) {
 
 func TestTartCLIArguments(t *testing.T) {
 	t.Setenv("FAKE_TART", "1")
-	c := CLI{Bin: os.Args[0]}
+	c := CLI{Bin: os.Args[0], softnetCheck: func() error { return nil }}
 	ctx := context.Background()
 	if vms, err := c.List(ctx); err != nil || len(vms) != 2 || vms[0] != "ghr-job-a" {
 		t.Fatal(vms, err)
@@ -80,8 +81,12 @@ func TestTartCLIArguments(t *testing.T) {
 	if err != nil || wait() != nil {
 		t.Fatal(err)
 	}
-	if _, err := (CLI{Bin: "/nonexistent/tart"}).Start(ctx, "vm"); err == nil {
+	if _, err := (CLI{Bin: "/nonexistent/tart", softnetCheck: c.softnetCheck}).Start(ctx, "vm"); err == nil {
 		t.Fatal("missing binary")
+	}
+	bad := errors.New("softnet not root-owned")
+	if _, err := (CLI{Bin: os.Args[0], softnetCheck: func() error { return bad }}).Start(ctx, "vm"); !errors.Is(err, bad) {
+		t.Fatal("Start must refuse when the softnet check fails:", err)
 	}
 	if (CLI{}).bin() != "tart" {
 		t.Fatal("default binary")
