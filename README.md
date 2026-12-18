@@ -19,7 +19,7 @@ tart clone <baked image> ghr-job-<id>   ->  tart run --no-graphics
 * The token is read from a mode-600 file (`~/.github-token`), never from the
   environment, an argument or a URL. The JIT config never appears in an
   argument or on a shared directory: it goes in over `tart exec -i` stdin.
-* Runs as a user LaunchAgent, no root. Outbound network only (default NAT).
+* Runs as a user LaunchAgent, no root. The guest sits on Tart's default NAT: it can reach the host's vmnet address, the LAN and a sibling VM (`--net-softnet` needs a root-installed helper, tracked as a known limit), so treat every allowed repository as trusted code.
 
 ## Commands
 

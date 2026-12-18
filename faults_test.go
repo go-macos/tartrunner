@@ -292,8 +292,37 @@ func TestClientAnswersFailAsAPIErrors(t *testing.T) {
 	isAPI("SetApprovalPolicy", c.SetApprovalPolicy(ctx, "o", "p"))
 }
 
+func TestPinnedRef(t *testing.T) {
+	sha := strings.Repeat("a1", 20)
+	for w, want := range map[string]bool{
+		"o/r/w.yml@refs/tags/v1":                             true,
+		"o/r/w.yml@" + sha:                                   true,
+		"o/r/w.yml@refs/tags/":                               false,
+		"o/r/w.yml@main":                                     false,
+		"o/r/w.yml@v1":                                       false,
+		"o/r/w.yml":                                          false,
+		"o/r/w.yml@" + sha[:39]:                              false,
+		"o/r/w.yml@" + sha[:39] + "G":                        false,
+		"o/r/w.yml@" + strings.ToUpper(sha):                  false,
+		"o/r/w.yml@refs/heads/main":                          false,
+		"o/r/w.yml@" + sha + "a":                             false,
+		"o/r/w.yml@" + sha[:39] + "/":                        false,
+		"o/r/w.yml@" + sha[:39] + ":":                        false,
+		"o/r/w.yml@" + sha[:39] + "`":                        false,
+		"o/r/w.yml@0000000000000000000000000000000000000000": true,
+		"o/r/w.yml@9999999999999999999999999999999999999999": true,
+	} {
+		if pinnedRef(w) != want {
+			t.Errorf("pinnedRef(%q) = %v", w, !want)
+		}
+	}
+	if _, err := (&Client{}).EnsureGroup(context.Background(), "o", GroupSpec{Name: "g", Repos: []string{"a"}, Workflows: []string{"o/r/w.yml@main"}}); err == nil || !strings.Contains(err.Error(), "not pinned") {
+		t.Fatal(err)
+	}
+}
+
 func TestEnsureGroupStopsAtTheFirstFailure(t *testing.T) {
-	spec := GroupSpec{Name: "g", Repos: []string{"a", "b"}, Workflows: []string{"o/t/.github/workflows/w.yml@v1"}}
+	spec := GroupSpec{Name: "g", Repos: []string{"a", "b"}, Workflows: []string{"o/t/.github/workflows/w.yml@refs/tags/v1"}}
 	cases := []struct {
 		fail   string
 		exists bool

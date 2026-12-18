@@ -208,6 +208,28 @@ func (c *Client) DeleteRunner(ctx context.Context, org string, id int64) error {
 	return err
 }
 
+// pinnedRef reports whether a workflow reference ends in a tag or a full commit
+// SHA, never a branch (a branch moves under the runner group's restriction).
+func pinnedRef(w string) bool {
+	i := strings.LastIndexByte(w, '@')
+	if i < 0 {
+		return false
+	}
+	ref := w[i+1:]
+	if strings.HasPrefix(ref, "refs/tags/") {
+		return len(ref) > len("refs/tags/")
+	}
+	if len(ref) != 40 {
+		return false
+	}
+	for _, r := range ref {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // GroupSpec is the desired state of the runner group.
 type GroupSpec struct {
 	Name      string
@@ -221,6 +243,11 @@ type GroupSpec struct {
 func (c *Client) EnsureGroup(ctx context.Context, org string, spec GroupSpec) (Group, error) {
 	if spec.Name == "" || len(spec.Repos) == 0 || len(spec.Workflows) == 0 {
 		return Group{}, errors.New("a group needs a name, repositories and a pinned workflow")
+	}
+	for _, w := range spec.Workflows {
+		if !pinnedRef(w) {
+			return Group{}, fmt.Errorf("workflow %q is not pinned: end it with @refs/tags/<tag> or @<40-hex sha>", w)
+		}
 	}
 	ids := make([]int64, 0, len(spec.Repos))
 	for _, r := range spec.Repos {
