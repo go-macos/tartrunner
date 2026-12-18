@@ -13,8 +13,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -30,6 +32,9 @@ type fakeTart struct {
 	startErr  error
 	listErr   error
 	onClone   func()
+	deleteErr error
+	blockJob  bool          // the job exec blocks until its context ends
+	runExit   chan struct{} // when set, the tart run process "exits" when closed
 }
 
 func (f *fakeTart) rec(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
@@ -42,15 +47,28 @@ func (f *fakeTart) Clone(_ context.Context, src, name string) error {
 	}
 	return f.cloneErr
 }
-func (f *fakeTart) Start(_ context.Context, name string) (func() error, error) {
+
+// Start returns a wait that, like `tart run`, ends when the VM context is
+// cancelled (or, in a test, when runExit is closed).
+func (f *fakeTart) Start(ctx context.Context, name string) (func() error, error) {
 	f.rec("start " + name)
-	return func() error { return nil }, f.startErr
+	return func() error {
+		select {
+		case <-ctx.Done():
+		case <-f.runExit:
+		}
+		return nil
+	}, f.startErr
 }
-func (f *fakeTart) Exec(_ context.Context, name string, in io.Reader, argv ...string) ([]byte, error) {
+func (f *fakeTart) Exec(ctx context.Context, name string, in io.Reader, argv ...string) ([]byte, error) {
 	f.rec("exec " + name + " " + strings.Join(argv, " "))
 	if argv[0] == "/usr/bin/true" && f.readyAt > 0 {
 		f.readyAt--
 		return nil, errors.New("not ready")
+	}
+	if argv[0] == "/bin/sh" && f.blockJob {
+		<-ctx.Done() // a job that never ends: only the watcher can stop it
+		return nil, ctx.Err()
 	}
 	if in != nil {
 		b, _ := io.ReadAll(in)
@@ -63,8 +81,23 @@ func (f *fakeTart) Exec(_ context.Context, name string, in io.Reader, argv ...st
 	}
 	return nil, f.execErr[argv[0]]
 }
-func (f *fakeTart) Stop(_ context.Context, name string) error   { f.rec("stop " + name); return nil }
-func (f *fakeTart) Delete(_ context.Context, name string) error { f.rec("delete " + name); return nil }
+
+// Stop and Delete honour the context, as the real tart does: a cleanup run on
+// a cancelled context fails here.
+func (f *fakeTart) Stop(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.rec("stop " + name)
+	return nil
+}
+func (f *fakeTart) Delete(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.rec("delete " + name)
+	return f.deleteErr
+}
 func (f *fakeTart) Rename(_ context.Context, a, b string) error {
 	f.rec("rename " + a + " " + b)
 	return nil
@@ -85,6 +118,7 @@ type fakeGH struct {
 	jitErr  error
 	spec    GroupSpec
 	policy  string
+	listFn  func() []Runner
 
 	listErr, ensureErr, policyErr, groupErr error
 }
@@ -93,7 +127,12 @@ func (g *fakeGH) GroupID(context.Context, string, string) (int64, error) { retur
 func (g *fakeGH) JITConfig(_ context.Context, _, name string, _ int64, _ []string) (string, int64, error) {
 	return "SECRETCFG", 42, g.jitErr
 }
-func (g *fakeGH) ListRunners(context.Context, string) ([]Runner, error) { return g.runners, g.listErr }
+func (g *fakeGH) ListRunners(context.Context, string) ([]Runner, error) {
+	if g.listFn != nil {
+		return g.listFn(), g.listErr
+	}
+	return g.runners, g.listErr
+}
 func (g *fakeGH) DeleteRunner(_ context.Context, _ string, id int64) error {
 	g.deleted = append(g.deleted, id)
 	return nil
@@ -110,7 +149,7 @@ func (g *fakeGH) SetApprovalPolicy(_ context.Context, _, p string) error {
 func testPool(t *fakeTart, g *fakeGH) *Pool {
 	return &Pool{
 		Cfg: Config{Org: "o", Group: "g", Image: "ghr-image-x", Slots: 1, Labels: DefaultLabels,
-			BootWait: time.Second, JobTimeout: time.Minute, Backoff: time.Millisecond, MaxBackoff: 2 * time.Millisecond},
+			BootWait: time.Second, JobTimeout: time.Minute, IdleMax: time.Hour, Backoff: time.Millisecond, MaxBackoff: 2 * time.Millisecond},
 		Tart: t, GH: g, NewID: func() string { return "abc" },
 		Sleep: func(context.Context, time.Duration) {},
 	}
@@ -157,18 +196,144 @@ func TestRunOneFailuresStillDestroy(t *testing.T) {
 }
 
 func TestCleanOrphansTouchesOnlyJobPrefix(t *testing.T) {
-	ft := &fakeTart{vms: []string{"tahoe-claude", "ghr-job-old", "ghr-image-x", "debian"}}
+	ft := &fakeTart{vms: []string{"tahoe-claude", "ghr", "ghr-", "ghr-job", "xghr-job-1", "ghr-job-old", "ghr-image-x", "debian"}}
 	g := &fakeGH{runners: []Runner{{ID: 1, Name: "ghr-job-old"}, {ID: 2, Name: "someone-else"}, {ID: 3, Name: "ghr-job-busy", Busy: true}}}
 	if err := testPool(ft, g).CleanOrphans(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range ft.calls {
-		if !strings.HasSuffix(c, "ghr-job-old") {
-			t.Fatal("touched a VM it does not own:", c)
-		}
+	if want := []string{"stop ghr-job-old", "delete ghr-job-old"}; !slices.Equal(ft.calls, want) {
+		t.Fatalf("calls %q, want exactly %q", ft.calls, want)
 	}
 	if len(g.deleted) != 1 || g.deleted[0] != 1 {
 		t.Fatal(g.deleted)
+	}
+}
+
+func TestConfigValidateBounds(t *testing.T) {
+	ok := testPool(&fakeTart{}, &fakeGH{}).Cfg
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, mut := range map[string]func(*Config){
+		"backoff":     func(c *Config) { c.Backoff = 0 },
+		"job timeout": func(c *Config) { c.JobTimeout = -time.Second },
+		"idle max":    func(c *Config) { c.IdleMax = 0 },
+		"boot wait":   func(c *Config) { c.BootWait = 0 },
+		"max backoff": func(c *Config) { c.MaxBackoff = c.Backoff - 1 },
+	} {
+		c := ok
+		mut(&c)
+		if c.Validate() == nil {
+			t.Errorf("%s: want a refusal", name)
+		}
+	}
+}
+
+// steppedClock advances by step at every reading.
+func steppedClock(step time.Duration) func() time.Time {
+	var n atomic.Int64
+	base := time.Unix(1_000_000, 0)
+	return func() time.Time { return base.Add(time.Duration(n.Add(1)) * step) }
+}
+
+func TestRunOneIdleRecycleIsNotAnError(t *testing.T) {
+	ft, g := &fakeTart{blockJob: true}, &fakeGH{}
+	p := testPool(ft, g)
+	p.Now = steppedClock(20 * time.Minute)
+	p.Sleep = func(context.Context, time.Duration) { time.Sleep(time.Millisecond) }
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) // a broken clock fails, not hangs
+	defer cancel()
+	if _, err := p.RunOne(ctx); err != nil {
+		t.Fatal("an idle recycle is not a failure:", err)
+	}
+	if !ft.has("delete ghr-job-abc") || len(g.deleted) != 1 {
+		t.Fatal(ft.calls, g.deleted)
+	}
+}
+
+func TestRunOneBusyJobTimesOutFromItsStart(t *testing.T) {
+	ft := &fakeTart{blockJob: true}
+	g := &fakeGH{listFn: func() []Runner { return []Runner{{ID: 42, Name: "ghr-job-abc", Busy: true}} }}
+	p := testPool(ft, g)
+	p.Cfg.IdleMax = 10 * time.Hour // idle time must not count against the job
+	p.Now = steppedClock(20 * time.Second)
+	p.Sleep = func(context.Context, time.Duration) { time.Sleep(time.Millisecond) }
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := p.RunOne(ctx)
+	if err == nil || !strings.Contains(err.Error(), "job exceeded") {
+		t.Fatal(err)
+	}
+	if !ft.has("delete ghr-job-abc") || len(g.deleted) != 1 {
+		t.Fatal(ft.calls, g.deleted)
+	}
+}
+
+func TestRunOneNoticesAnExitedTartRun(t *testing.T) {
+	ft := &fakeTart{readyAt: 1 << 30, runExit: make(chan struct{})}
+	close(ft.runExit) // tart run died at once
+	p := testPool(ft, &fakeGH{})
+	p.Cfg.BootWait = time.Hour
+	_, err := p.RunOne(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "tart run exited") {
+		t.Fatal(err)
+	}
+}
+
+func TestRunOneCleansUpAfterCancel(t *testing.T) {
+	ft, g := &fakeTart{blockJob: true}, &fakeGH{}
+	ctx, cancel := context.WithCancel(context.Background())
+	p := testPool(ft, g)
+	p.Sleep = func(c context.Context, _ time.Duration) {
+		cancel() // the pool is stopped while the job runs
+		<-c.Done()
+	}
+	_, _ = p.RunOne(ctx)
+	if !ft.has("stop ghr-job-abc") || !ft.has("delete ghr-job-abc") || len(g.deleted) != 1 {
+		t.Fatal("cleanup must run on a fresh context:", ft.calls, g.deleted)
+	}
+}
+
+func TestAcquireLockIsExclusive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "host.lock")
+	rel, err := AcquireLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AcquireLock(path); err == nil || !strings.Contains(err.Error(), "another tartrunner") {
+		t.Fatal("a second holder must be refused:", err)
+	}
+	rel()
+	rel2, err := AcquireLock(path)
+	if err != nil {
+		t.Fatal("released lock must be free:", err)
+	}
+	rel2()
+	if _, err := AcquireLock(filepath.Join(path, "x", "y")); err == nil {
+		t.Fatal("an unusable path must fail")
+	}
+	if _, err := AcquireLock(filepath.Dir(path)); err == nil || strings.Contains(err.Error(), "another tartrunner") {
+		t.Fatal("a directory cannot be a lock file:", err)
+	}
+}
+
+func TestDefaultLockNeedsACacheDir(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	if rel, err := defaultDeps().lock(); err == nil {
+		rel()
+		t.Fatal("no cache directory must be an error")
+	}
+}
+
+func TestBakeStaleDeleteFailureStops(t *testing.T) {
+	archive := []byte("tarball")
+	h := sha256.Sum256(archive)
+	ft := &fakeTart{vms: []string{"ghr-image-bake"}, deleteErr: errors.New("busy")}
+	r := Recipe{Base: "base", GoVersion: "1.27.3", Out: "ghr-image-new", CacheDir: t.TempDir(), BootWait: time.Second}
+	err := Bake(context.Background(), ft, fakeFetch(goFiles(archive, hex.EncodeToString(h[:]))), r, t.Logf)
+	if err == nil || ft.has("clone") {
+		t.Fatal("a stale VM that cannot be deleted must stop the bake:", err, ft.calls)
 	}
 }
 
@@ -368,6 +533,21 @@ func TestBake(t *testing.T) {
 			t.Fatal("output outside the prefix:", out, err, ft.calls)
 		}
 	}
+	// a stale scratch VM from a crashed bake is removed before the clone
+	ft = &fakeTart{vms: []string{"ghr-image-bake", "mine"}}
+	if err := Bake(context.Background(), ft, fakeFetch(goFiles(archive, sum)), r, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	if len(ft.calls) < 3 || ft.calls[0] != "stop ghr-image-bake" || ft.calls[1] != "delete ghr-image-bake" || !strings.HasPrefix(ft.calls[2], "clone base ghr-image-bake") || ft.has("delete mine") {
+		t.Fatal(ft.calls)
+	}
+	if !strings.Contains(ft.execStdin, "PasswordAuthentication no") {
+		t.Fatal("password SSH must be disabled in the image")
+	}
+	ft = &fakeTart{listErr: errors.New("list failed")}
+	if err := Bake(context.Background(), ft, fakeFetch(goFiles(archive, sum)), r, t.Logf); err == nil || ft.has("clone") {
+		t.Fatal(err, ft.calls)
+	}
 	ft = &fakeTart{execErr: map[string]error{"/bin/sh": errors.New("tar failed")}}
 	if err := Bake(context.Background(), ft, fakeFetch(goFiles(archive, sum)), r, t.Logf); err == nil || !ft.has("delete ghr-image-bake") {
 		t.Fatal(err, ft.calls)
@@ -422,6 +602,7 @@ func TestCLI(t *testing.T) {
 		home:   func() (string, error) { return t.TempDir(), nil },
 		exe:    func() (string, error) { return "/bin/tartrunner", nil },
 		cache:  func() (string, error) { return t.TempDir(), nil },
+		lock:   func() (func(), error) { return func() {}, nil },
 	}
 	out, err := runCLI(t, d, "group", "--repos", "a,b", "--workflow", "o/t/.github/workflows/w.yml@v1")
 	if err != nil || g.policy != "all_external_contributors" || len(g.spec.Repos) != 2 || !strings.Contains(out, "group macos-tart") {
@@ -436,6 +617,26 @@ func TestCLI(t *testing.T) {
 	if _, err := runCLI(t, d, "run", "--slots", "5"); err == nil {
 		t.Fatal("5 slots")
 	}
+	held := d
+	held.lock = func() (func(), error) { return nil, errors.New("another tartrunner holds it") }
+	before := len(ft.calls)
+	for _, a := range [][]string{{"run", "--image", "ghr-image-x"}, {"clean"}} {
+		// the deadline turns a lock that was ignored into a failure, not a hang
+		hctx, hcancel := context.WithTimeout(context.Background(), 3*time.Second)
+		hc := rootCmd(held)
+		hc.SetArgs(a)
+		hc.SetContext(hctx)
+		hc.SetOut(io.Discard)
+		hc.SetErr(io.Discard)
+		err := hc.Execute()
+		hcancel()
+		if err == nil || !strings.Contains(err.Error(), "another tartrunner") {
+			t.Fatal("a held host lock must refuse", a, err)
+		}
+	}
+	if len(ft.calls) != before {
+		t.Fatal("a refused command must not touch any VM", ft.calls[before:])
+	}
 	bad := d
 	bad.gh = func(string) (GitHub, error) { return nil, errors.New("no token") }
 	for _, a := range [][]string{{"run"}, {"clean"}, {"group"}} {
@@ -444,6 +645,7 @@ func TestCLI(t *testing.T) {
 		}
 	}
 	// run with a cancelled context returns promptly after cleaning
+	ft.vms = nil // nothing left to clean: a cancelled context would fail the delete
 	ctxCmd := rootCmd(d)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

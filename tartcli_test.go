@@ -29,6 +29,16 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// TestStartAlwaysUsesSoftnet: a job VM never boots on the plain NAT, which
+// reaches the LAN, the host and sibling VMs.
+func TestStartAlwaysUsesSoftnet(t *testing.T) {
+	args := startArgs("ghr-job-1")
+	want := []string{"run", "ghr-job-1", "--no-graphics", "--net-softnet"}
+	if strings.Join(args, " ") != strings.Join(want, " ") {
+		t.Fatalf("%v", args)
+	}
+}
+
 func TestTartCLIArguments(t *testing.T) {
 	t.Setenv("FAKE_TART", "1")
 	c := CLI{Bin: os.Args[0]}

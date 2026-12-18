@@ -1,0 +1,6 @@
+# tartrunner: let Tart start Softnet (the userspace packet filter behind
+# `tart run --net-softnet`) as root, without a password, and nothing else.
+# Softnet needs root to create the vmnet interface, then drops to the calling user.
+# Both spellings are listed: sudo resolves the Homebrew symlink to its Cellar
+# target. After `brew upgrade softnet`, re-run the install step (version in path).
+david_delavennat ALL=(root) NOPASSWD: /opt/homebrew/bin/softnet, /opt/homebrew/Cellar/softnet/0.26.0/bin/softnet

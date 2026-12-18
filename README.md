@@ -17,9 +17,25 @@ tart clone <baked image> ghr-job-<id>   ->  tart run --no-graphics
 * Only VMs named `ghr-job-*` (and images `ghr-image-*`) are ever touched. At
   start-up, orphan `ghr-job-*` VMs and runners left by a crash are removed.
 * The token is read from a mode-600 file (`~/.github-token`), never from the
-  environment, an argument or a URL. The JIT config never appears in an
-  argument or on a shared directory: it goes in over `tart exec -i` stdin.
-* Runs as a user LaunchAgent, no root. The guest sits on Tart's default NAT: it can reach the host's vmnet address, the LAN and a sibling VM (`--net-softnet` needs a root-installed helper, tracked as a known limit), so treat every allowed repository as trusted code.
+  environment, an argument or a URL. On the host the JIT config never appears
+  in an argument or on a shared directory: it goes in over `tart exec -i` stdin
+  (inside the guest, `run.sh` receives it in its own argv, which only the
+  single-job VM can see).
+* `run` and `clean` take an exclusive lock (`tartrunner/host.lock` in the user
+  cache directory): a second `run`, or a `clean` while a pool is running, is
+  refused instead of deleting a live job's VM.
+* `--job-timeout` bounds a job from the moment it starts; an idle runner is
+  recycled after `--idle-max` (default 1 h) without a job, which is not an error.
+* `bake` disables password SSH in the image (the base ships `admin`/`admin`);
+  the account password itself stays, autologin and the guest agent need it.
+* Runs as a user LaunchAgent, no root. Every job VM is started with `tart run --net-softnet` and tartrunner refuses to start one without it: Softnet filters the guest's packets so it cannot reach the LAN, private ranges or a sibling VM. Softnet needs root, so install the narrow sudo rule once (it allows only the `softnet` binary, no password):
+
+```
+sudo install -m 0440 -o root -g wheel deploy/sudoers-softnet /etc/sudoers.d/tartrunner-softnet
+sudo visudo -c -f /etc/sudoers.d/tartrunner-softnet
+```
+
+The rule names the Homebrew Cellar path, so re-install it after `brew upgrade softnet`. Softnet's documented default still lets the guest reach the vmnet gateway (the host's bridge address); whether that holds on this setup is measured at deployment, and `--net-softnet-block` is the hardening if it does. Still treat every allowed repository as trusted code.
 
 ## Commands
 

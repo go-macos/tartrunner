@@ -26,6 +26,7 @@ type deps struct {
 	home   func() (string, error)
 	exe    func() (string, error) // os.Executable
 	cache  func() (string, error) // os.UserCacheDir
+	lock   func() (release func(), err error)
 }
 
 func defaultDeps() deps {
@@ -45,6 +46,13 @@ func defaultDeps() deps {
 		home:  os.UserHomeDir,
 		exe:   os.Executable,
 		cache: os.UserCacheDir,
+		lock: func() (func(), error) {
+			c, err := os.UserCacheDir()
+			if err != nil {
+				return nil, err
+			}
+			return AcquireLock(filepath.Join(c, "tartrunner", "host.lock"))
+		},
 	}
 }
 
@@ -77,6 +85,11 @@ func rootCmd(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			unlock, err := d.lock()
+			if err != nil {
+				return err
+			}
+			defer unlock()
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			p := &Pool{Cfg: cfg, Tart: d.tart, GH: gh, Log: log.New(cmd.ErrOrStderr(), "tartrunner: ", log.LstdFlags)}
@@ -90,7 +103,8 @@ func rootCmd(d deps) *cobra.Command {
 	f.StringSliceVar(&labels, "label", DefaultLabels, "runner labels")
 	f.IntVar(&cfg.Slots, "slots", 1, "idle runners kept (1..2, Apple licence)")
 	f.DurationVar(&cfg.BootWait, "boot-wait", 10*time.Minute, "how long a VM may take to answer tart exec")
-	f.DurationVar(&cfg.JobTimeout, "job-timeout", 6*time.Hour+30*time.Minute, "upper bound of one runner's life")
+	f.DurationVar(&cfg.JobTimeout, "job-timeout", 6*time.Hour+30*time.Minute, "upper bound of one job, counted from its start")
+	f.DurationVar(&cfg.IdleMax, "idle-max", time.Hour, "an idle runner is recycled after this long")
 	f.DurationVar(&cfg.Backoff, "backoff", 30*time.Second, "first retry delay after a failure")
 	f.DurationVar(&cfg.MaxBackoff, "max-backoff", 5*time.Minute, "longest retry delay")
 
@@ -99,6 +113,11 @@ func rootCmd(d deps) *cobra.Command {
 		Short: "Delete orphan ghr-job-* VMs and runners",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			unlock, err := d.lock()
+			if err != nil {
+				return err
+			}
+			defer unlock()
 			gh, err := d.gh(tokenFile)
 			if err != nil {
 				return err

@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -66,8 +68,20 @@ func (t CLI) Clone(ctx context.Context, src, name string) error {
 	return err
 }
 
+// startArgs is the `tart run` command line of a job VM. --net-softnet is not
+// optional: Softnet is a userspace packet filter that keeps the guest from
+// reaching the LAN, other VMs (ARP/MAC spoofing included), and any private
+// range. Tart runs it through a passwordless sudo rule (see deploy/).
+func startArgs(name string) []string {
+	return []string{"run", name, "--no-graphics", "--net-softnet"}
+}
+
 func (t CLI) Start(ctx context.Context, name string) (func() error, error) {
-	cmd := exec.CommandContext(ctx, t.bin(), "run", name, "--no-graphics")
+	args := startArgs(name)
+	if !slices.Contains(args, "--net-softnet") {
+		return nil, errors.New("refusing to start a VM without --net-softnet")
+	}
+	cmd := exec.CommandContext(ctx, t.bin(), args...)
 	cmd.WaitDelay = 30 * time.Second
 	if err := cmd.Start(); err != nil {
 		return nil, err
