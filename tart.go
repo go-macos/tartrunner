@@ -1,0 +1,101 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+// Prefixes. Only VMs named with one of them are ever touched: this machine
+// holds many personal VMs.
+const (
+	JobPrefix   = "ghr-job-"   // ephemeral runner VMs, deleted after one job
+	ImagePrefix = "ghr-image-" // baked images, never auto-deleted
+)
+
+// Tart is the part of the tart CLI the program drives.
+type Tart interface {
+	List(ctx context.Context) ([]string, error)
+	Clone(ctx context.Context, src, name string) error
+	// Start boots the VM headless and returns a function that waits for it to
+	// exit; cancelling ctx stops the process.
+	Start(ctx context.Context, name string) (wait func() error, err error)
+	Exec(ctx context.Context, name string, stdin io.Reader, argv ...string) ([]byte, error)
+	Stop(ctx context.Context, name string) error
+	Delete(ctx context.Context, name string) error
+	Rename(ctx context.Context, from, to string) error
+}
+
+// CLI runs the tart binary.
+type CLI struct{ Bin string }
+
+func (t CLI) bin() string {
+	if t.Bin == "" {
+		return "tart"
+	}
+	return t.Bin
+}
+
+func (t CLI) run(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, t.bin(), args...)
+	cmd.Stdin = stdin
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	if err != nil {
+		return out.Bytes(), fmt.Errorf("tart %s: %w: %s", args[0], err, strings.TrimSpace(out.String()))
+	}
+	return out.Bytes(), nil
+}
+
+// List returns the names of the local VMs.
+func (t CLI) List(ctx context.Context) ([]string, error) {
+	out, err := t.run(ctx, nil, "list", "--source", "local", "--format", "text", "-q")
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(string(out)), nil
+}
+
+func (t CLI) Clone(ctx context.Context, src, name string) error {
+	_, err := t.run(ctx, nil, "clone", src, name)
+	return err
+}
+
+func (t CLI) Start(ctx context.Context, name string) (func() error, error) {
+	cmd := exec.CommandContext(ctx, t.bin(), "run", name, "--no-graphics")
+	cmd.WaitDelay = 30 * time.Second
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return cmd.Wait, nil
+}
+
+func (t CLI) Exec(ctx context.Context, name string, stdin io.Reader, argv ...string) ([]byte, error) {
+	args := []string{"exec"}
+	if stdin != nil {
+		args = append(args, "-i")
+	}
+	args = append(args, name)
+	args = append(args, argv...)
+	return t.run(ctx, stdin, args...)
+}
+
+func (t CLI) Stop(ctx context.Context, name string) error {
+	_, err := t.run(ctx, nil, "stop", name)
+	return err
+}
+
+func (t CLI) Delete(ctx context.Context, name string) error {
+	_, err := t.run(ctx, nil, "delete", name)
+	return err
+}
+
+func (t CLI) Rename(ctx context.Context, from, to string) error {
+	_, err := t.run(ctx, nil, "rename", from, to)
+	return err
+}
