@@ -87,10 +87,49 @@ func TestCheckSoftnetPathRefusesEveryWeakLink(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
-	for _, p := range []string{"relative/softnet", "/usr/local/../softnet", ""} {
-		if CheckSoftnetPath(p, statOf(goodTree())) == nil {
+	// A stat that approves everything: only the path-shape check can refuse.
+	anything := func(p string) (fileStat, error) {
+		if strings.HasSuffix(p, "softnet") {
+			return fileStat{Mode: fs.ModeSetuid | 0o750}, nil
+		}
+		return fileStat{Mode: fs.ModeDir | 0o755}, nil
+	}
+	if err := CheckSoftnetPath("/opt/x/softnet", anything); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"relative/softnet", "/usr/local/../softnet", "/usr//softnet", "/usr/softnet/", ""} {
+		if CheckSoftnetPath(p, anything) == nil {
 			t.Errorf("%q accepted", p)
 		}
+	}
+}
+
+type noSys struct{ fs.FileInfo }
+
+func (noSys) Sys() any          { return nil }
+func (noSys) Mode() fs.FileMode { return 0o755 }
+
+func TestUnknownOwnerIsNotRoot(t *testing.T) {
+	if st := statOfInfo(noSys{}); !st.NotRoot {
+		t.Fatalf("%+v", st)
+	}
+	fi, err := os.Lstat("/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := statOfInfo(fi); st.NotRoot || st.UID != 0 {
+		t.Fatalf("/ is owned by root: %+v", st)
+	}
+}
+
+func TestSoftnetVersionRunsTheBinary(t *testing.T) {
+	t.Setenv("FAKE_TART", "1") // the test binary prints its arguments
+	v, err := softnetVersion(context.Background(), os.Args[0])
+	if err != nil || v != "--version" {
+		t.Fatalf("%q %v", v, err)
+	}
+	if _, err := softnetVersion(context.Background(), "/nonexistent/softnet"); err == nil {
+		t.Fatal("a missing binary")
 	}
 }
 

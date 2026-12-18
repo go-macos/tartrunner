@@ -647,7 +647,9 @@ func TestCLI(t *testing.T) {
 		t.Fatal("5 slots")
 	}
 	held := d
-	held.lock = func() (func(), error) { return nil, errors.New("another tartrunner holds it") }
+	// a non-nil release func: a dropped error check then fails the assertions
+	// below instead of panicking on a nil call
+	held.lock = func() (func(), error) { return func() {}, errors.New("another tartrunner holds it") }
 	before := len(ft.calls)
 	for _, a := range [][]string{{"run", "--image", "ghr-image-x"}, {"clean"}} {
 		// the deadline turns a lock that was ignored into a failure, not a hang

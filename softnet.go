@@ -37,14 +37,21 @@ type statFunc func(path string) (fileStat, error)
 
 func lstat(path string) (fileStat, error) {
 	fi, err := os.Lstat(path)
-	if err != nil {
-		return fileStat{}, err
+	if err == nil {
+		return statOfInfo(fi), nil
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fileStat{Mode: fi.Mode(), NotRoot: true}, nil
+	return fileStat{}, err
+}
+
+// statOfInfo reads the owner from the system-specific part; when it is
+// missing the owner is unknown, which the check treats as not root.
+func statOfInfo(fi fs.FileInfo) fileStat {
+	var uid uint32
+	known := false
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		uid, known = st.Uid, true
 	}
-	return fileStat{Mode: fi.Mode(), UID: st.Uid}, nil
+	return fileStat{Mode: fi.Mode(), UID: uid, NotRoot: !known}
 }
 
 // CheckSoftnetPath verifies that bin, the softnet binary Tart will run, cannot
