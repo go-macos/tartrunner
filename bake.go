@@ -22,7 +22,7 @@ import (
 // checked before anything is installed.
 type Recipe struct {
 	Base      string // OCI image or local VM
-	GoVersion string // e.g. 1.27.3, the version the CI of go-macos pins
+	GoVersion string // e.g. 1.27.5, the version the CI of go-macos pins
 	Out       string // ghr-image-*
 	CacheDir  string
 	BootWait  time.Duration

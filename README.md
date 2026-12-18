@@ -47,7 +47,7 @@ Residual risk of the SUID copy: any process running as a member of the `admin` g
 ```
 tartrunner bake            # build the image: cirruslabs tahoe base + Go pinned by SHA-256 from go.dev
 tartrunner group --repos appbundle,notchd \
-    --workflow go-macos/tartrunner/.github/workflows/darwin.yml@refs/tags/v0.1.0
+    --workflow go-macos/tartrunner/.github/workflows/darwin.yml@refs/tags/v0.2.0
 tartrunner install-agent   # LaunchAgent that runs `tartrunner run`
 tartrunner run             # the pool, in the foreground
 tartrunner clean           # remove orphan ghr-job-* VMs and runners
@@ -77,10 +77,14 @@ Audit with `runnerguard go-macos` (clean = exit 0).
 ```yaml
 jobs:
   darwin:
-    uses: go-macos/tartrunner/.github/workflows/darwin.yml@v0.1.0
+    uses: go-macos/tartrunner/.github/workflows/darwin.yml@v0.2.0
     with:
-      go-version: '1.27.3'   # must equal the Go baked in the image
+      go-version: '1.27.5'   # the baked Go must be at least this
+      vet-tags: live         # optional: an extra `go vet -tags live ./...`
+      build: true            # optional: also `go build ./...`
 ```
+
+Up to v0.1.x the baked Go had to equal `go-version`; from v0.2.0 it must be the same or newer (a scratch module at that version has to load under `GOTOOLCHAIN=local`). The image is rebaked with `tartrunner bake --go <version>`.
 
 ## Licence
 

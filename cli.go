@@ -106,7 +106,7 @@ func rootCmd(d deps) *cobra.Command {
 	f := run.Flags()
 	f.StringVar(&cfg.Org, "org", "go-macos", "organisation")
 	f.StringVar(&cfg.Group, "group", "macos-tart", "runner group the runners join")
-	f.StringVar(&cfg.Image, "image", "ghr-image-tahoe-go1.27.3", "baked image (ghr-image-*)")
+	f.StringVar(&cfg.Image, "image", "ghr-image-tahoe-go1.27.5", "baked image (ghr-image-*)")
 	f.StringSliceVar(&labels, "label", DefaultLabels, "runner labels")
 	f.IntVar(&cfg.Slots, "slots", 1, "idle runners kept (1..2, Apple licence)")
 	f.DurationVar(&cfg.BootWait, "boot-wait", 10*time.Minute, "how long a VM may take to answer tart exec")
@@ -155,8 +155,8 @@ func rootCmd(d deps) *cobra.Command {
 	}
 	bf := bake.Flags()
 	bf.StringVar(&rec.Base, "base", "ghcr.io/cirruslabs/macos-tahoe-base:latest", "base image")
-	bf.StringVar(&rec.GoVersion, "go", "1.27.3", "Go version (the one go-macos CI pins)")
-	bf.StringVar(&rec.Out, "out", "ghr-image-tahoe-go1.27.3", "image name (ghr-image-*)")
+	bf.StringVar(&rec.GoVersion, "go", "1.27.5", "Go version (the one go-macos CI pins)")
+	bf.StringVar(&rec.Out, "out", "ghr-image-tahoe-go1.27.5", "image name (ghr-image-*)")
 	bf.DurationVar(&rec.BootWait, "boot-wait", 10*time.Minute, "how long the VM may take to answer tart exec")
 
 	var spec GroupSpec
@@ -221,7 +221,7 @@ func rootCmd(d deps) *cobra.Command {
 	}
 	install.Flags().StringVar(&cfg.Org, "org", "go-macos", "organisation")
 	install.Flags().StringVar(&cfg.Group, "group", "macos-tart", "runner group")
-	install.Flags().StringVar(&cfg.Image, "image", "ghr-image-tahoe-go1.27.3", "baked image")
+	install.Flags().StringVar(&cfg.Image, "image", "ghr-image-tahoe-go1.27.5", "baked image")
 	install.Flags().IntVar(&cfg.Slots, "slots", 1, "idle runners (1..2)")
 
 	doctor := &cobra.Command{
