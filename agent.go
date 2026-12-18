@@ -41,11 +41,19 @@ func WriteAgent(home, exe string, uid int, org, group, image string, slots int, 
 </dict></plist>
 `)
 	dir := filepath.Join(home, "Library", "LaunchAgents")
-	for _, d := range []string{dir, filepath.Dir(logPath)} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			return "", err
-		}
+	if err := mkdirs(dir, filepath.Dir(logPath)); err != nil {
+		return "", err
 	}
 	p := filepath.Join(dir, AgentLabel+".plist")
 	return p, os.WriteFile(p, []byte(sb.String()), 0o644)
+}
+
+// mkdirs creates every directory, stopping at the first failure.
+func mkdirs(dirs ...string) error {
+	for _, d := range dirs {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
 }

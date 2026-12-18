@@ -203,7 +203,9 @@ func TestBakeFaults(t *testing.T) {
 		t.Fatal(err, ft.calls)
 	}
 	ft = &fakeTart{readyAt: 1000}
-	if err := run(ft, bakeRecipe(t), fakeFetch(files)); err == nil || !strings.Contains(err.Error(), "not reachable") || !deleted(ft) || ft.has("rename") {
+	tctx, tcancel := context.WithTimeout(ctx, 3*time.Second)
+	defer tcancel()
+	if err := Bake(tctx, ft, fakeFetch(files), bakeRecipe(t), t.Logf); err == nil || !strings.Contains(err.Error(), "not reachable") || !deleted(ft) || ft.has("rename") {
 		t.Fatal(err, ft.calls)
 	}
 	// the archive cannot be opened (made unreadable once the VM is cloned)
@@ -528,7 +530,8 @@ func TestRunOneFaultsAreReported(t *testing.T) {
 		ft := &fakeTart{readyAt: 1 << 30}
 		p := testPool(ft, &fakeGH{})
 		p.Cfg.BootWait = 0
-		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		p.Sleep = func(context.Context, time.Duration) { time.Sleep(time.Millisecond) }
+		cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		_, err := p.RunOne(cctx)
 		if err == nil || !strings.Contains(err.Error(), "not reachable") {
