@@ -1,55 +1,38 @@
-# The ONE workflow allowed onto the go-macos self-hosted Tart runners
-# (fleettools#493, option (c)). The runner group `macos-tart` is restricted to
-# this file at a pinned tag, so a repository cannot put an arbitrary
-# self-hosted job on the host: it calls this one, which takes no secret, uses no
-# pull_request_target and runs in a throw-away VM destroyed after the job.
+name: darwin
+
+# Reusable workflow for the go-macos runner group: it runs a Go test lane on an
+# ephemeral Tart macOS VM (runner label go-macos-tart). The runner group pins
+# this file by commit SHA, so a repository cannot run another workflow there.
 #
+# Caller:
 #   jobs:
 #     darwin:
-#       uses: go-macos/tartrunner/.github/workflows/darwin.yml@v0.1.0
-#       with: { go-version: '1.27.3' }
-name: darwin
+#       uses: go-macos/tartrunner/.github/workflows/darwin.yml@<40-hex SHA>
 
 on:
   workflow_call:
     inputs:
-      go-version:
-        description: Go version the job expects; the baked image must carry exactly this one.
+      packages:
+        description: Go package pattern passed to go test
         type: string
-        default: '1.27.3'
-      test-args:
-        description: Arguments of `go test`.
-        type: string
-        default: './...'
+        default: ./...
 
 permissions:
   contents: read
 
 jobs:
   test:
-    name: test (darwin, tart)
-    runs-on:
-      group: macos-tart
-      labels: go-macos-tart
-    timeout-minutes: 60
-    env:
-      CGO_ENABLED: '0'
-      GOTOOLCHAIN: local
+    name: test (macOS VM)
+    runs-on: [self-hosted, macOS, ARM64, go-macos-tart]
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Go toolchain matches the request
+      - run: /usr/local/go/bin/go version
+      - run: /usr/local/go/bin/go vet "$PACKAGES"
         env:
-          WANT: ${{ inputs.go-version }}
-        run: |
-          got="$(go env GOVERSION)"
-          if [ "$got" != "go$WANT" ]; then
-            echo "::error::the runner image carries $got, the caller asked for go$WANT; rebake the image (tartrunner bake --go $WANT)"
-            exit 1
-          fi
-      - run: go vet ./...
-      - name: go test
+          PACKAGES: ${{ inputs.packages }}
+      - run: /usr/local/go/bin/go test -count=1 "$PACKAGES"
         env:
-          ARGS: ${{ inputs.test-args }}
-        run: go test $ARGS
+          PACKAGES: ${{ inputs.packages }}
