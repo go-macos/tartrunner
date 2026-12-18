@@ -203,7 +203,9 @@ func TestBakeFaults(t *testing.T) {
 		t.Fatal(err, ft.calls)
 	}
 	ft = &fakeTart{readyAt: 1000}
-	tctx, tcancel := context.WithTimeout(ctx, 3*time.Second)
+	// The guest wait sleeps 3 s between probes: the context must outlive one
+	// sleep on a slow runner, or the error is the deadline, not "not reachable".
+	tctx, tcancel := context.WithTimeout(ctx, 60*time.Second)
 	defer tcancel()
 	if err := Bake(tctx, ft, fakeFetch(files), bakeRecipe(t), t.Logf); err == nil || !strings.Contains(err.Error(), "not reachable") || !deleted(ft) || ft.has("rename") {
 		t.Fatal(err, ft.calls)
