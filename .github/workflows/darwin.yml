@@ -6,21 +6,29 @@
 #
 #   jobs:
 #     darwin:
-#       uses: go-macos/tartrunner/.github/workflows/darwin.yml@v0.1.0
-#       with: { go-version: '1.27.3' }
+#       uses: go-macos/tartrunner/.github/workflows/darwin.yml@v0.2.0
+#       with: { go-version: '1.27.5', vet-tags: live, build: true }
 name: darwin
 
 on:
   workflow_call:
     inputs:
       go-version:
-        description: Go version the job expects; the baked image must carry exactly this one.
+        description: Go version the job expects; the baked image must carry this one or a newer one.
         type: string
         default: '1.27.3'
       test-args:
         description: Arguments of `go test`.
         type: string
         default: './...'
+      vet-tags:
+        description: Comma-separated build tags for an extra `go vet -tags` pass (empty = none).
+        type: string
+        default: ''
+      build:
+        description: Also run `go build ./...`.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,16 +47,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Go toolchain matches the request
+      - name: Go toolchain is at least the requested one
         env:
           WANT: ${{ inputs.go-version }}
         run: |
-          got="$(go env GOVERSION)"
-          if [ "$got" != "go$WANT" ]; then
-            echo "::error::the runner image carries $got, the caller asked for go$WANT; rebake the image (tartrunner bake --go $WANT)"
+          # GOTOOLCHAIN=local makes `go` refuse a go.mod newer than the baked
+          # toolchain, so a scratch module at the requested version is the
+          # comparison; no version parsing in shell.
+          case "$WANT" in *[!0-9.]*|'') echo "::error::go-version '$WANT' is not a version"; exit 1;; esac
+          d="$(mktemp -d)"
+          printf 'module probe\n\ngo %s\n' "$WANT" > "$d/go.mod"
+          if ! (cd "$d" && go list -m >/dev/null); then
+            echo "::error::the runner image carries $(go env GOVERSION), the caller asked for go$WANT; rebake the image (tartrunner bake --go $WANT)"
             exit 1
           fi
       - run: go vet ./...
+      - name: go vet (build tags)
+        if: ${{ inputs.vet-tags != '' }}
+        env:
+          TAGS: ${{ inputs.vet-tags }}
+        run: |
+          case "$TAGS" in *[!A-Za-z0-9_,]*) echo "::error::vet-tags '$TAGS' is not a comma-separated tag list"; exit 1;; esac
+          go vet -tags "$TAGS" ./...
+      - name: go build
+        if: ${{ inputs.build }}
+        run: go build ./...
       - name: go test
         env:
           ARGS: ${{ inputs.test-args }}

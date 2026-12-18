@@ -79,7 +79,7 @@ jobs:
   darwin:
     uses: go-macos/tartrunner/.github/workflows/darwin.yml@v0.1.0
     with:
-      go-version: '1.27.3'   # must equal the Go baked in the image
+      go-version: '1.27.5'   # must equal the Go baked in the image
 ```
 
 ## Licence
