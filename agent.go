@@ -41,11 +41,10 @@ func WriteAgent(home, exe string, uid int, org, group, image string, slots int, 
 </dict></plist>
 `)
 	dir := filepath.Join(home, "Library", "LaunchAgents")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
-		return "", err
+	for _, d := range []string{dir, filepath.Dir(logPath)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return "", err
+		}
 	}
 	p := filepath.Join(dir, AgentLabel+".plist")
 	return p, os.WriteFile(p, []byte(sb.String()), 0o644)

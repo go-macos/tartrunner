@@ -24,6 +24,8 @@ type deps struct {
 	fetch  Fetcher
 	launch func(args ...string) error // launchctl
 	home   func() (string, error)
+	exe    func() (string, error) // os.Executable
+	cache  func() (string, error) // os.UserCacheDir
 }
 
 func defaultDeps() deps {
@@ -40,7 +42,9 @@ func defaultDeps() deps {
 		launch: func(args ...string) error {
 			return exec.Command("launchctl", args...).Run()
 		},
-		home: os.UserHomeDir,
+		home:  os.UserHomeDir,
+		exe:   os.Executable,
+		cache: os.UserCacheDir,
 	}
 }
 
@@ -113,7 +117,7 @@ func rootCmd(d deps) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if rec.CacheDir == "" {
-				c, err := os.UserCacheDir()
+				c, err := d.cache()
 				if err != nil {
 					return err
 				}
@@ -168,7 +172,7 @@ func rootCmd(d deps) *cobra.Command {
 		Short: "Install and start a user LaunchAgent that runs `tartrunner run` (no root)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			exe, err := os.Executable()
+			exe, err := d.exe()
 			if err != nil {
 				return err
 			}

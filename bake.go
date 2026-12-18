@@ -35,6 +35,12 @@ const runnerEnv = "GOTOOLCHAIN=local\nGOFLAGS=-buildvcs=false\n"
 // Fetcher downloads over https.
 type Fetcher func(ctx context.Context, rawurl string) (io.ReadCloser, error)
 
+// createTemp is os.CreateTemp; tests replace it to fail a close.
+var createTemp = os.CreateTemp
+
+// fetchTransport stands in for the network in tests; nil means the default.
+var fetchTransport http.RoundTripper
+
 // HTTPSFetch is the production Fetcher: https only, host go.dev, no redirects.
 func HTTPSFetch(ctx context.Context, rawurl string) (io.ReadCloser, error) {
 	u, err := url.Parse(rawurl)
@@ -45,7 +51,7 @@ func HTTPSFetch(ctx context.Context, rawurl string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	cl := &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	cl := &http.Client{Transport: fetchTransport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if r.URL.Scheme != "https" || (r.URL.Host != "go.dev" && r.URL.Host != "dl.google.com") {
 			return fmt.Errorf("redirect to %s refused", r.URL.Host)
 		}
@@ -113,7 +119,7 @@ func download(ctx context.Context, fetch Fetcher, name, want, dir string) (strin
 		return "", err
 	}
 	defer rc.Close()
-	tmp, err := os.CreateTemp(dir, ".dl-*")
+	tmp, err := createTemp(dir, ".dl-*")
 	if err != nil {
 		return "", err
 	}

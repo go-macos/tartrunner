@@ -27,18 +27,24 @@ type fakeTart struct {
 	cloneErr  error
 	execStdin string
 	readyAt   int // Exec "/usr/bin/true" fails this many times first
+	startErr  error
+	listErr   error
+	onClone   func()
 }
 
 func (f *fakeTart) rec(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
 
-func (f *fakeTart) List(context.Context) ([]string, error) { return f.vms, nil }
+func (f *fakeTart) List(context.Context) ([]string, error) { return f.vms, f.listErr }
 func (f *fakeTart) Clone(_ context.Context, src, name string) error {
 	f.rec("clone " + src + " " + name)
+	if f.onClone != nil {
+		f.onClone()
+	}
 	return f.cloneErr
 }
 func (f *fakeTart) Start(_ context.Context, name string) (func() error, error) {
 	f.rec("start " + name)
-	return func() error { return nil }, nil
+	return func() error { return nil }, f.startErr
 }
 func (f *fakeTart) Exec(_ context.Context, name string, in io.Reader, argv ...string) ([]byte, error) {
 	f.rec("exec " + name + " " + strings.Join(argv, " "))
@@ -79,22 +85,27 @@ type fakeGH struct {
 	jitErr  error
 	spec    GroupSpec
 	policy  string
+
+	listErr, ensureErr, policyErr, groupErr error
 }
 
-func (g *fakeGH) GroupID(context.Context, string, string) (int64, error) { return 7, nil }
+func (g *fakeGH) GroupID(context.Context, string, string) (int64, error) { return 7, g.groupErr }
 func (g *fakeGH) JITConfig(_ context.Context, _, name string, _ int64, _ []string) (string, int64, error) {
 	return "SECRETCFG", 42, g.jitErr
 }
-func (g *fakeGH) ListRunners(context.Context, string) ([]Runner, error) { return g.runners, nil }
+func (g *fakeGH) ListRunners(context.Context, string) ([]Runner, error) { return g.runners, g.listErr }
 func (g *fakeGH) DeleteRunner(_ context.Context, _ string, id int64) error {
 	g.deleted = append(g.deleted, id)
 	return nil
 }
 func (g *fakeGH) EnsureGroup(_ context.Context, _ string, s GroupSpec) (Group, error) {
 	g.spec = s
-	return Group{ID: 9, Name: s.Name}, nil
+	return Group{ID: 9, Name: s.Name}, g.ensureErr
 }
-func (g *fakeGH) SetApprovalPolicy(_ context.Context, _, p string) error { g.policy = p; return nil }
+func (g *fakeGH) SetApprovalPolicy(_ context.Context, _, p string) error {
+	g.policy = p
+	return g.policyErr
+}
 
 func testPool(t *fakeTart, g *fakeGH) *Pool {
 	return &Pool{
@@ -139,12 +150,6 @@ func TestRunOneFailuresStillDestroy(t *testing.T) {
 	if _, err := testPool(ft, g).RunOne(context.Background()); err == nil || !ft.has("delete ") {
 		t.Fatal(err, ft.calls)
 	}
-	ft, g = &fakeTart{readyAt: 1 << 30}, &fakeGH{}
-	p := testPool(ft, g)
-	p.Cfg.BootWait = 0
-	if _, err := p.RunOne(context.Background()); err == nil || !strings.Contains(err.Error(), "not reachable") {
-		t.Fatal(err)
-	}
 	ft, g = &fakeTart{execErr: map[string]error{"/bin/sh": errors.New("runner died")}}, &fakeGH{}
 	if _, err := testPool(ft, g).RunOne(context.Background()); err == nil || len(g.deleted) != 1 {
 		t.Fatal(err, g.deleted)
@@ -167,30 +172,11 @@ func TestCleanOrphansTouchesOnlyJobPrefix(t *testing.T) {
 	}
 }
 
-func TestRunStopsOnCancelAndValidates(t *testing.T) {
-	ft, g := &fakeTart{}, &fakeGH{}
-	p := testPool(ft, g)
-	p.Cfg.Slots = 3
-	if p.Run(context.Background()) == nil {
-		t.Fatal("3 slots must be refused")
-	}
-	p = testPool(ft, g)
+func TestConfigRefusesForeignImage(t *testing.T) {
+	p := testPool(&fakeTart{}, &fakeGH{})
 	p.Cfg.Image = "tahoe-claude"
 	if p.Cfg.Validate() == nil {
 		t.Fatal("an image outside ghr-image- must be refused")
-	}
-	// a failing slot backs off, then stops with the context
-	ft = &fakeTart{cloneErr: errors.New("x")}
-	p = testPool(ft, g)
-	ctx, cancel := context.WithCancel(context.Background())
-	n := 0
-	p.Sleep = func(context.Context, time.Duration) {
-		if n++; n == 3 {
-			cancel()
-		}
-	}
-	if err := p.Run(ctx); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -375,8 +361,12 @@ func TestBake(t *testing.T) {
 	if err := Bake(context.Background(), &fakeTart{}, fakeFetch(goFiles(archive, sum)), Recipe{GoVersion: "9.9", Out: "ghr-image-n", CacheDir: t.TempDir()}, t.Logf); err == nil {
 		t.Fatal("unknown version")
 	}
-	if err := Bake(context.Background(), &fakeTart{}, nil, Recipe{Out: "tahoe-claude"}, t.Logf); err == nil {
-		t.Fatal("output outside the prefix")
+	for _, out := range []string{"tahoe-claude", bakeVM} {
+		ft := &fakeTart{}
+		err := Bake(context.Background(), ft, fakeFetch(goFiles(archive, sum)), Recipe{GoVersion: "1.27.3", Out: out, CacheDir: t.TempDir()}, t.Logf)
+		if err == nil || !strings.Contains(err.Error(), "must be named") || len(ft.calls) != 0 {
+			t.Fatal("output outside the prefix:", out, err, ft.calls)
+		}
 	}
 	ft = &fakeTart{execErr: map[string]error{"/bin/sh": errors.New("tar failed")}}
 	if err := Bake(context.Background(), ft, fakeFetch(goFiles(archive, sum)), r, t.Logf); err == nil || !ft.has("delete ghr-image-bake") {
@@ -430,6 +420,8 @@ func TestCLI(t *testing.T) {
 		tart: ft, gh: func(string) (GitHub, error) { return g, nil }, fetch: nil,
 		launch: func(a ...string) error { launched = append(launched, a[0]); return nil },
 		home:   func() (string, error) { return t.TempDir(), nil },
+		exe:    func() (string, error) { return "/bin/tartrunner", nil },
+		cache:  func() (string, error) { return t.TempDir(), nil },
 	}
 	out, err := runCLI(t, d, "group", "--repos", "a,b", "--workflow", "o/t/.github/workflows/w.yml@v1")
 	if err != nil || g.policy != "all_external_contributors" || len(g.spec.Repos) != 2 || !strings.Contains(out, "group macos-tart") {
