@@ -300,6 +300,7 @@ func TestPinnedRef(t *testing.T) {
 		"o/r/w.yml@refs/tags/":                               false,
 		"o/r/w.yml@main":                                     false,
 		"o/r/w.yml@v1":                                       false,
+		"refs/tags/v1":                                       false,
 		"o/r/w.yml":                                          false,
 		"o/r/w.yml@" + sha[:39]:                              false,
 		"o/r/w.yml@" + sha[:39] + "G":                        false,
