@@ -33,7 +33,10 @@ type Tart interface {
 }
 
 // CLI runs the tart binary.
-type CLI struct{ Bin string }
+type CLI struct {
+	Bin     string
+	runArgs func(name string) []string // test seam; nil = startArgs
+}
 
 func (t CLI) bin() string {
 	if t.Bin == "" {
@@ -85,7 +88,11 @@ func requireSoftnet(args []string) error {
 }
 
 func (t CLI) Start(ctx context.Context, name string) (func() error, error) {
-	args := startArgs(name)
+	build := startArgs
+	if t.runArgs != nil { // a test seam: proves Start itself refuses
+		build = t.runArgs
+	}
+	args := build(name)
 	if err := requireSoftnet(args); err != nil {
 		return nil, err
 	}

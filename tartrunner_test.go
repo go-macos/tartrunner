@@ -153,6 +153,9 @@ func testPool(t *fakeTart, g *fakeGH) *Pool {
 			BootWait: time.Second, JobTimeout: time.Minute, IdleMax: time.Hour, Backoff: time.Millisecond, MaxBackoff: 2 * time.Millisecond},
 		Tart: t, GH: g, NewID: func() string { return "abc" },
 		Sleep: func(context.Context, time.Duration) {},
+		// A watcher that fails to stop reaches IdleMax in a bounded number of
+		// readings instead of spinning on the real clock.
+		Now: steppedClock(time.Minute),
 	}
 }
 
@@ -252,6 +255,20 @@ func TestRunOneIdleRecycleIsNotAnError(t *testing.T) {
 	}
 }
 
+// A failed job exec stops the watcher at once: it must not run on and turn
+// the failure into an "idle" recycle.
+func TestRunOneExecFailureIsNotMistakenForIdle(t *testing.T) {
+	ft := &fakeTart{execErr: map[string]error{"/bin/sh": errors.New("exec died")}}
+	p := testPool(ft, &fakeGH{})
+	p.Now = steppedClock(20 * time.Minute)
+	p.Sleep = func(c context.Context, _ time.Duration) { <-c.Done() }
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := p.RunOne(ctx); err == nil || !strings.Contains(err.Error(), "exec died") {
+		t.Fatal(err)
+	}
+}
+
 func TestRunOneBusyJobTimesOutFromItsStart(t *testing.T) {
 	ft := &fakeTart{blockJob: true}
 	g := &fakeGH{listFn: func() []Runner { return []Runner{{ID: 42, Name: "ghr-job-abc", Busy: true}} }}
@@ -285,11 +302,14 @@ func TestRunOneCleansUpAfterCancel(t *testing.T) {
 	ft, g := &fakeTart{blockJob: true}, &fakeGH{}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := testPool(ft, g)
+	p.Now = steppedClock(20 * time.Minute) // a watcher that ignores the stop reads "idle"
 	p.Sleep = func(c context.Context, _ time.Duration) {
 		cancel() // the pool is stopped while the job runs
 		<-c.Done()
 	}
-	_, _ = p.RunOne(ctx)
+	if _, err := p.RunOne(ctx); err == nil {
+		t.Fatal("a stopped pool is not an idle recycle")
+	}
 	if !ft.has("stop ghr-job-abc") || !ft.has("delete ghr-job-abc") || len(g.deleted) != 1 {
 		t.Fatal("cleanup must run on a fresh context:", ft.calls, g.deleted)
 	}

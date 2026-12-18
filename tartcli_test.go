@@ -46,6 +46,10 @@ func TestStartAlwaysUsesSoftnet(t *testing.T) {
 	if requireSoftnet([]string{"--net-softnet-block=10.0.0.0/8"}) == nil {
 		t.Fatal("only the exact flag counts")
 	}
+	plain := CLI{Bin: "/nonexistent/tart", runArgs: func(n string) []string { return []string{"run", n} }}
+	if _, err := plain.Start(context.Background(), "vm"); err == nil || !strings.Contains(err.Error(), "--net-softnet") {
+		t.Fatal("Start must refuse a command line without softnet:", err)
+	}
 }
 
 func TestTartCLIArguments(t *testing.T) {
