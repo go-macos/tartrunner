@@ -279,7 +279,7 @@ func (p *Pool) watch(ctx context.Context, cancel func(), name string, why chan<-
 
 // startScript reads the JIT config from stdin and runs the runner, which exits
 // after its single job.
-const startScript = `IFS= read -r c; cd /Users/admin/actions-runner && exec ./run.sh --jitconfig "$c"`
+const startScript = `export PATH=/usr/local/go/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin; IFS= read -r c; cd /Users/admin/actions-runner && exec ./run.sh --jitconfig "$c"`
 
 // waitReady polls tart exec until the guest answers. exited, when non-nil, is
 // closed when the `tart run` process ends: waiting on is then pointless.

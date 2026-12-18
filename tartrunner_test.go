@@ -183,6 +183,11 @@ func TestRunOneHappyPath(t *testing.T) {
 			t.Fatal("jit config leaked into argv:", c)
 		}
 	}
+	// The runner is started over `tart exec`, whose PATH has no Go: the workflow
+	// steps would fail with "go: command not found" (measured on appbundle#13).
+	if !ft.has("exec ghr-job-abc /bin/sh -c export PATH=/usr/local/go/bin:") {
+		t.Fatal("the runner must start with Go on PATH:", ft.calls)
+	}
 	if len(g.deleted) != 1 || g.deleted[0] != 42 {
 		t.Fatal(g.deleted)
 	}
