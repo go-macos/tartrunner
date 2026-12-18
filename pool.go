@@ -23,7 +23,8 @@ type Config struct {
 	Labels     []string
 	Slots      int
 	BootWait   time.Duration // how long a VM may take to answer tart exec
-	JobTimeout time.Duration // upper bound of one runner's life
+	JobTimeout time.Duration // upper bound of one job, counted from its start
+	IdleMax    time.Duration // an idle runner is recycled after this long
 	Backoff    time.Duration // first retry delay after a failed slot cycle
 	MaxBackoff time.Duration
 }
@@ -40,6 +41,10 @@ func (c Config) Validate() error {
 		return fmt.Errorf("slots must be 1..%d (Apple licence: two macOS VMs per host)", MaxSlots)
 	case !strings.HasPrefix(c.Image, ImagePrefix):
 		return fmt.Errorf("image %q must be a baked image named %s*", c.Image, ImagePrefix)
+	case c.Backoff <= 0 || c.JobTimeout <= 0 || c.IdleMax <= 0 || c.BootWait <= 0:
+		return errors.New("backoff, job timeout, idle max and boot wait must be positive")
+	case c.MaxBackoff < c.Backoff:
+		return errors.New("max backoff must be at least backoff")
 	}
 	return nil
 }
@@ -52,6 +57,7 @@ type Pool struct {
 	Log    *log.Logger
 	NewID  func() string // injectable for tests
 	Sleep  func(ctx context.Context, d time.Duration)
+	Now    func() time.Time // injectable for tests
 	closed sync.WaitGroup
 }
 
@@ -70,6 +76,13 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 	case <-ctx.Done():
 	case <-t.C:
 	}
+}
+
+func (p *Pool) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now()
 }
 
 func (p *Pool) logf(f string, a ...any) {
@@ -180,9 +193,11 @@ func (p *Pool) RunOne(ctx context.Context) (name string, err error) {
 	if err != nil {
 		return name, err
 	}
-	defer func() { stopVM(); _ = wait() }()
+	exited := make(chan struct{})
+	go func() { _ = wait(); close(exited) }()
+	defer func() { stopVM(); <-exited }()
 
-	if err = p.waitReady(ctx, name); err != nil {
+	if err = p.waitReady(ctx, name, exited); err != nil {
 		return name, err
 	}
 	gid, err := p.GH.GroupID(ctx, p.Cfg.Org, p.Cfg.Group)
@@ -196,19 +211,79 @@ func (p *Pool) RunOne(ctx context.Context) (name string, err error) {
 	}
 	p.logf("%s: registered as runner %d", name, runnerID)
 	// The JIT config goes in on stdin: not in argv, not in a file on the share.
-	jctx, cancel := context.WithTimeout(ctx, p.Cfg.JobTimeout)
+	// The exec itself has no deadline: the watcher bounds the idle wait
+	// (IdleMax) and the job (JobTimeout, counted from when it starts).
+	jctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	why := make(chan string, 1)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		p.watch(jctx, cancel, name, why)
+	}()
 	_, err = p.Tart.Exec(jctx, name, strings.NewReader(cfg+"\n"), "/bin/sh", "-c", startScript)
+	cancel()
+	<-watched
+	select {
+	case w := <-why:
+		if w == "idle" {
+			p.logf("%s: no job within %s, recycling", name, p.Cfg.IdleMax)
+			return name, nil
+		}
+		return name, fmt.Errorf("job exceeded %s", p.Cfg.JobTimeout)
+	default:
+	}
 	return name, err
+}
+
+// watchPoll is how often the watcher asks GitHub whether the runner is busy.
+const watchPoll = 30 * time.Second
+
+// watch cancels the exec when the runner stayed idle for IdleMax ("idle") or
+// has been busy for longer than JobTimeout ("timeout").
+func (p *Pool) watch(ctx context.Context, cancel func(), name string, why chan<- string) {
+	start := p.now()
+	var busySince time.Time
+	for {
+		p.Sleep(ctx, watchPoll)
+		if ctx.Err() != nil {
+			return
+		}
+		if rs, err := p.GH.ListRunners(ctx, p.Cfg.Org); err == nil && busySince.IsZero() {
+			for _, r := range rs {
+				if r.Name == name && r.Busy {
+					busySince = p.now()
+				}
+			}
+		}
+		now := p.now()
+		switch {
+		case busySince.IsZero() && now.Sub(start) >= p.Cfg.IdleMax:
+			why <- "idle"
+			cancel()
+			return
+		case !busySince.IsZero() && now.Sub(busySince) >= p.Cfg.JobTimeout:
+			why <- "timeout"
+			cancel()
+			return
+		}
+	}
 }
 
 // startScript reads the JIT config from stdin and runs the runner, which exits
 // after its single job.
 const startScript = `IFS= read -r c; cd /Users/admin/actions-runner && exec ./run.sh --jitconfig "$c"`
 
-func (p *Pool) waitReady(ctx context.Context, name string) error {
+// waitReady polls tart exec until the guest answers. exited, when non-nil, is
+// closed when the `tart run` process ends: waiting on is then pointless.
+func (p *Pool) waitReady(ctx context.Context, name string, exited <-chan struct{}) error {
 	deadline := time.Now().Add(p.Cfg.BootWait)
 	for {
+		select {
+		case <-exited:
+			return errors.New("tart run exited before the VM became reachable")
+		default:
+		}
 		ectx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		_, err := p.Tart.Exec(ectx, name, nil, "/usr/bin/true")
 		cancel()

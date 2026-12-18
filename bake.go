@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -31,6 +32,10 @@ type Recipe struct {
 // .path in its root); GOTOOLCHAIN=local forbids a silent toolchain download.
 const runnerPath = "/usr/local/go/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 const runnerEnv = "GOTOOLCHAIN=local\nGOFLAGS=-buildvcs=false\n"
+
+// sshdHardening refuses password logins over the network (the base image
+// ships admin/admin).
+const sshdHardening = "PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
 
 // Fetcher downloads over https.
 type Fetcher func(ctx context.Context, rawurl string) (io.ReadCloser, error)
@@ -167,6 +172,16 @@ func Bake(ctx context.Context, t Tart, fetch Fetcher, r Recipe, logf func(string
 		return err
 	}
 	logf("go%s: %s verified (sha256 %s)", r.GoVersion, file, sum)
+	// A crashed earlier bake leaves its scratch VM behind: remove it.
+	if vms, lerr := t.List(ctx); lerr != nil {
+		return lerr
+	} else if slices.Contains(vms, bakeVM) {
+		logf("removing stale %s", bakeVM)
+		_ = t.Stop(ctx, bakeVM)
+		if derr := t.Delete(ctx, bakeVM); derr != nil {
+			return derr
+		}
+	}
 	if err := t.Clone(ctx, r.Base, bakeVM); err != nil {
 		return err
 	}
@@ -183,16 +198,18 @@ func Bake(ctx context.Context, t Tart, fetch Fetcher, r Recipe, logf func(string
 	if err != nil {
 		return err
 	}
+	exited := make(chan struct{})
+	go func() { _ = wait(); close(exited) }()
 	pool := &Pool{Cfg: Config{BootWait: r.BootWait}, Tart: t, Sleep: sleepCtx}
-	if err = pool.waitReady(ctx, bakeVM); err != nil {
+	if err = pool.waitReady(ctx, bakeVM, exited); err != nil {
 		stopVM()
-		_ = wait()
+		<-exited
 		return err
 	}
 	f, err := os.Open(archive)
 	if err != nil {
 		stopVM()
-		_ = wait()
+		<-exited
 		return err
 	}
 	defer f.Close()
@@ -204,6 +221,9 @@ func Bake(ctx context.Context, t Tart, fetch Fetcher, r Recipe, logf func(string
 		{f, []string{"/bin/sh", "-c", "sudo tar -xzf - -C /usr/local"}},
 		{strings.NewReader(runnerPath), []string{"/bin/sh", "-c", "cat > /Users/admin/actions-runner/.path"}},
 		{strings.NewReader(runnerEnv), []string{"/bin/sh", "-c", "cat > /Users/admin/actions-runner/.env"}},
+		// Password SSH off: the admin password stays (autologin and the exec
+		// agent session need it) but it can no longer be used over the network.
+		{strings.NewReader(sshdHardening), []string{"/bin/sh", "-c", "sudo mkdir -p /etc/ssh/sshd_config.d && sudo tee /etc/ssh/sshd_config.d/000-ghr.conf >/dev/null && sudo launchctl disable system/com.openssh.sshd"}},
 	}
 	for _, s := range steps {
 		if _, err = t.Exec(ctx, bakeVM, s.in, s.argv...); err != nil {
@@ -219,7 +239,7 @@ func Bake(ctx context.Context, t Tart, fetch Fetcher, r Recipe, logf func(string
 	}
 	_, _ = t.Exec(ctx, bakeVM, nil, "/bin/sh", "-c", "sudo shutdown -h now")
 	stopVM()
-	_ = wait()
+	<-exited
 	if err != nil {
 		return err
 	}

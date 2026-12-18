@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -31,7 +34,12 @@ type Tart interface {
 }
 
 // CLI runs the tart binary.
-type CLI struct{ Bin string }
+type CLI struct {
+	Bin     string
+	runArgs func(name string) []string // test seam; nil = startArgs
+
+	softnetCheck func() error // test seam; nil = CheckSoftnet
+}
 
 func (t CLI) bin() string {
 	if t.Bin == "" {
@@ -66,8 +74,43 @@ func (t CLI) Clone(ctx context.Context, src, name string) error {
 	return err
 }
 
+// startArgs is the `tart run` command line of a job VM. --net-softnet is not
+// optional: Softnet is a userspace packet filter that keeps the guest from
+// reaching the LAN, other VMs (ARP/MAC spoofing included), and any private
+// range. Tart runs the root-owned set-user-ID copy of softnet (softnet.go).
+func startArgs(name string) []string {
+	return []string{"run", name, "--no-graphics", "--net-softnet"}
+}
+
+// requireSoftnet refuses a `tart run` command line without --net-softnet.
+func requireSoftnet(args []string) error {
+	if !slices.Contains(args, "--net-softnet") {
+		return errors.New("refusing to start a VM without --net-softnet")
+	}
+	return nil
+}
+
+func (t CLI) checkSoftnet() error {
+	if t.softnetCheck != nil {
+		return t.softnetCheck()
+	}
+	return CheckSoftnet()
+}
+
 func (t CLI) Start(ctx context.Context, name string) (func() error, error) {
-	cmd := exec.CommandContext(ctx, t.bin(), "run", name, "--no-graphics")
+	build := startArgs
+	if t.runArgs != nil { // a test seam: proves Start itself refuses
+		build = t.runArgs
+	}
+	args := build(name)
+	if err := requireSoftnet(args); err != nil {
+		return nil, err
+	}
+	if err := t.checkSoftnet(); err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, t.bin(), args...)
+	cmd.Env = softnetEnv(os.Environ(), SoftnetDir) // the root-owned softnet wins on PATH
 	cmd.WaitDelay = 30 * time.Second
 	if err := cmd.Start(); err != nil {
 		return nil, err

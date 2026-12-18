@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -29,9 +30,32 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// TestStartAlwaysUsesSoftnet: a job VM never boots on the plain NAT, which
+// reaches the LAN, the host and sibling VMs.
+func TestStartAlwaysUsesSoftnet(t *testing.T) {
+	args := startArgs("ghr-job-1")
+	want := []string{"run", "ghr-job-1", "--no-graphics", "--net-softnet"}
+	if strings.Join(args, " ") != strings.Join(want, " ") {
+		t.Fatalf("%v", args)
+	}
+	if requireSoftnet(args) != nil {
+		t.Fatal("softnet args refused")
+	}
+	if err := requireSoftnet([]string{"run", "vm", "--no-graphics"}); err == nil {
+		t.Fatal("a command line without softnet must be refused")
+	}
+	if requireSoftnet([]string{"--net-softnet-block=10.0.0.0/8"}) == nil {
+		t.Fatal("only the exact flag counts")
+	}
+	plain := CLI{Bin: "/nonexistent/tart", runArgs: func(n string) []string { return []string{"run", n} }}
+	if _, err := plain.Start(context.Background(), "vm"); err == nil || !strings.Contains(err.Error(), "--net-softnet") {
+		t.Fatal("Start must refuse a command line without softnet:", err)
+	}
+}
+
 func TestTartCLIArguments(t *testing.T) {
 	t.Setenv("FAKE_TART", "1")
-	c := CLI{Bin: os.Args[0]}
+	c := CLI{Bin: os.Args[0], softnetCheck: func() error { return nil }}
 	ctx := context.Background()
 	if vms, err := c.List(ctx); err != nil || len(vms) != 2 || vms[0] != "ghr-job-a" {
 		t.Fatal(vms, err)
@@ -57,8 +81,12 @@ func TestTartCLIArguments(t *testing.T) {
 	if err != nil || wait() != nil {
 		t.Fatal(err)
 	}
-	if _, err := (CLI{Bin: "/nonexistent/tart"}).Start(ctx, "vm"); err == nil {
+	if _, err := (CLI{Bin: "/nonexistent/tart", softnetCheck: c.softnetCheck}).Start(ctx, "vm"); err == nil {
 		t.Fatal("missing binary")
+	}
+	bad := errors.New("softnet not root-owned")
+	if _, err := (CLI{Bin: os.Args[0], softnetCheck: func() error { return bad }}).Start(ctx, "vm"); !errors.Is(err, bad) {
+		t.Fatal("Start must refuse when the softnet check fails:", err)
 	}
 	if (CLI{}).bin() != "tart" {
 		t.Fatal("default binary")
