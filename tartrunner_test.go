@@ -620,17 +620,50 @@ func TestDownloadRefusesUnsafeNameAndFetchRefusesHosts(t *testing.T) {
 	}
 }
 
+// tmpHome is a home of the test's own, also exported as $HOME because
+// go-macos/launchagent finds the user's agent directory there: a test that
+// forgot it would write into the real ~/Library/LaunchAgents.
+func tmpHome(t *testing.T) func() (string, error) {
+	h := t.TempDir()
+	t.Setenv("HOME", h)
+	return func() (string, error) { return h, nil }
+}
+
 func TestWriteAgent(t *testing.T) {
 	h := t.TempDir()
+	t.Setenv("HOME", h) // go-macos/launchagent keeps agents under the user's home
 	p, err := WriteAgent(h, "/bin/tartrunner", 501, "o", "g", "ghr-image-x", 2, "/home/tok")
 	if err != nil {
 		t.Fatal(err)
 	}
+	if want := filepath.Join(h, "Library", "LaunchAgents", AgentLabel+".plist"); p != want {
+		t.Fatal(p, want)
+	}
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Fatal(fi, err)
+	}
 	b, _ := os.ReadFile(p)
-	for _, want := range []string{AgentLabel, "<string>--slots</string>", "<string>2</string>", "/home/tok", "KeepAlive"} {
+	// what an installed runner depends on: every key the earlier writer set
+	for _, want := range []string{AgentLabel, "<string>--slots</string>", "<string>2</string>", "/home/tok",
+		"<key>RunAtLoad</key>", "<key>KeepAlive</key>", "<integer>30</integer>",
+		"<key>PATH</key>", "<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>",
+		"<key>StandardOutPath</key>", "<key>StandardErrorPath</key>",
+		filepath.Join(h, "Library", "Logs", "tartrunner.log")} {
 		if !strings.Contains(string(b), want) {
 			t.Fatal("missing", want)
 		}
+	}
+	// no $HOME: launchagent cannot say where agents live, and nothing is written
+	t.Setenv("HOME", "")
+	// and the error says so, rather than reporting a mismatch against ""
+	if p, err := WriteAgent(h, "/bin/tartrunner", 501, "o", "g", "i", 1, "/t"); err == nil || p != "" ||
+		!strings.Contains(err.Error(), "$HOME") || strings.Contains(err.Error(), "keeps agents at") {
+		t.Fatal("no home", p, err)
+	}
+	t.Setenv("HOME", h)
+	// an agent written under another home would never be found by launchd
+	if _, err := WriteAgent(t.TempDir(), "/bin/tartrunner", 501, "o", "g", "i", 1, "/t"); err == nil {
+		t.Fatal("home that is not the user's")
 	}
 	if _, err := WriteAgent(h, "rel", 1, "o", "g", "i", 1, "/t"); err == nil {
 		t.Fatal("relative path")
@@ -654,7 +687,7 @@ func TestCLI(t *testing.T) {
 	d := deps{
 		tart: ft, gh: func(string) (GitHub, error) { return g, nil }, fetch: nil,
 		launch: func(a ...string) error { launched = append(launched, a[0]); return nil },
-		home:   func() (string, error) { return t.TempDir(), nil },
+		home:   tmpHome(t),
 		exe:    func() (string, error) { return "/bin/tartrunner", nil },
 		cache:  func() (string, error) { return t.TempDir(), nil },
 		lock:   func() (func(), error) { return func() {}, nil },
