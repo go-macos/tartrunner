@@ -653,6 +653,12 @@ func TestWriteAgent(t *testing.T) {
 			t.Fatal("missing", want)
 		}
 	}
+	// no $HOME: launchagent cannot say where agents live, and nothing is written
+	t.Setenv("HOME", "")
+	if p, err := WriteAgent(h, "/bin/tartrunner", 501, "o", "g", "i", 1, "/t"); err == nil || p != "" {
+		t.Fatal("no home", p, err)
+	}
+	t.Setenv("HOME", h)
 	// an agent written under another home would never be found by launchd
 	if _, err := WriteAgent(t.TempDir(), "/bin/tartrunner", 501, "o", "g", "i", 1, "/t"); err == nil {
 		t.Fatal("home that is not the user's")
