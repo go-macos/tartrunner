@@ -20,9 +20,10 @@ func WriteAgent(home, exe string, uid int, org, group, image string, slots int, 
 	if !filepath.IsAbs(exe) || !filepath.IsAbs(tokenFile) {
 		return "", fmt.Errorf("the executable and the token file must be absolute paths")
 	}
-	// Path fails only when $HOME is unset, which leaves want empty and so
-	// fails the comparison below: one refusal, not two.
-	want, _ := launchagent.Path(AgentLabel)
+	want, err := launchagent.Path(AgentLabel)
+	if err != nil {
+		return "", err
+	}
 	if exp := filepath.Join(home, "Library", "LaunchAgents", AgentLabel+".plist"); want != exp {
 		return "", fmt.Errorf("launchagent keeps agents at %s, not under %s", want, home)
 	}

@@ -389,7 +389,7 @@ func TestReadTokenUnreadable(t *testing.T) {
 
 func TestWriteAgentDirectoryFaults(t *testing.T) {
 	// a file stands where a directory must be created
-	for _, blocker := range []string{"Library", filepath.Join("Library", "Logs")} {
+	for _, blocker := range []string{"Library", filepath.Join("Library", "Logs"), filepath.Join("Library", "LaunchAgents")} {
 		h := t.TempDir()
 		t.Setenv("HOME", h)
 		path := filepath.Join(h, blocker)
