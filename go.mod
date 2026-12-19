@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/go-hamadryad/hamadryad v0.18.0
-	github.com/go-macos/launchagent v0.0.0-20261219204055-0dace937d1e8
+	github.com/go-macos/launchagent v0.1.0
 )
 
 require (

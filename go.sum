@@ -2,8 +2,8 @@ github.com/ebitengine/purego v0.11.0 h1:jhp/D+Nyv7UUW8HAcmcjt2N2rYrYi9m3SL21k0Ua
 github.com/ebitengine/purego v0.11.0/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/go-hamadryad/hamadryad v0.18.0 h1:+ZkIk58JeeC7EsLFjz3y5af2PcS0Jg/c0Ps8aHN+SG8=
 github.com/go-hamadryad/hamadryad v0.18.0/go.mod h1:FkgUwFwWMpFbXM/ddrqUSHN+T59F9Y3/0neSiE0tE00=
-github.com/go-macos/launchagent v0.0.0-20261219204055-0dace937d1e8 h1:U6Zj1gufczvtoF2lM4ZnqXiibjmeqtOZl97gsx64s3s=
-github.com/go-macos/launchagent v0.0.0-20261219204055-0dace937d1e8/go.mod h1:LWYntjAG2iSKHC+XVNyN5I8nIxqjS7V3rBuDacM3Rn0=
+github.com/go-macos/launchagent v0.1.0 h1:zFHtySaQLSKyrhtiifMTTp4NqnvHRt0i4PFrNg2pteE=
+github.com/go-macos/launchagent v0.1.0/go.mod h1:LWYntjAG2iSKHC+XVNyN5I8nIxqjS7V3rBuDacM3Rn0=
 github.com/go-macos/objc v0.10.2 h1:WX8CsDT6SbDrIT2wHAZEQBhGcpKR750llRS4oAfX9ww=
 github.com/go-macos/objc v0.10.2/go.mod h1:68hzSUlhg5bFbg1kO0z4DM6xOk4B/IofuxdlyhHHtt8=
 github.com/go-macos/servicemanagement v0.3.0 h1:pb2eyd8P9LJdjp9xRGlFCU/qJxB5AEHvDJaPts37kyc=
