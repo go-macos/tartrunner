@@ -655,7 +655,9 @@ func TestWriteAgent(t *testing.T) {
 	}
 	// no $HOME: launchagent cannot say where agents live, and nothing is written
 	t.Setenv("HOME", "")
-	if p, err := WriteAgent(h, "/bin/tartrunner", 501, "o", "g", "i", 1, "/t"); err == nil || p != "" {
+	// and the error says so, rather than reporting a mismatch against ""
+	if p, err := WriteAgent(h, "/bin/tartrunner", 501, "o", "g", "i", 1, "/t"); err == nil || p != "" ||
+		!strings.Contains(err.Error(), "$HOME") || strings.Contains(err.Error(), "keeps agents at") {
 		t.Fatal("no home", p, err)
 	}
 	t.Setenv("HOME", h)
