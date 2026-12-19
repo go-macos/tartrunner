@@ -391,6 +391,7 @@ func TestWriteAgentDirectoryFaults(t *testing.T) {
 	// a file stands where a directory must be created
 	for _, blocker := range []string{"Library", filepath.Join("Library", "Logs")} {
 		h := t.TempDir()
+		t.Setenv("HOME", h)
 		path := filepath.Join(h, blocker)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -427,7 +428,7 @@ func TestCLIFaults(t *testing.T) {
 			tart: &fakeTart{}, gh: func(string) (GitHub, error) { *n++; return g, nil },
 			fetch:  func(context.Context, string) (io.ReadCloser, error) { *n++; return nil, errBoom },
 			launch: func(...string) error { return nil },
-			home:   func() (string, error) { return t.TempDir(), nil },
+			home:   tmpHome(t),
 			exe:    func() (string, error) { return "/bin/tartrunner", nil },
 			cache:  func() (string, error) { return t.TempDir(), nil },
 		}, g, n
